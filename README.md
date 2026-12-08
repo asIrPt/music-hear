@@ -126,7 +126,7 @@ node integrations/asr/setup.mjs --start
 
 ### DeepSeek Harness（dsh）插件
 
-目标运行时：**dsh 0.2.2-rc.5**。该版本内置 `@deepseek-ai/dsh-mcp-manager`，MCP 服务器通过 Settings → MCP 管理 的 `config.servers` 配置，**不要修改 `cordis.patch.yml`**。
+目标运行时：**DeepSeek Harness 应用 0.2.2-rc.5**（以 `DeepSeek Harness.exe` 的 FileVersion 为准，不看 `dsh --version` 或 web profile 的版本）。该版本内置 `@deepseek-ai/dsh-mcp-manager`，MCP 服务器通过 Settings → MCP 管理 的 `config.servers` 配置，**不要修改 `cordis.patch.yml`**。
 
 ```powershell
 cd integrations/deepseek-harness

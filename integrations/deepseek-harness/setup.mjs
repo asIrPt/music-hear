@@ -104,7 +104,7 @@ try {
   printJson({
     ok: true,
     version: VERSION,
-    target: 'dsh 0.2.2-rc.5',
+    target: 'DeepSeek Harness 应用 0.2.2-rc.5',
     manager: '@deepseek-ai/dsh-mcp-manager',
     server: SERVER_PATH,
     endpoint,

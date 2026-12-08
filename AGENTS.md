@@ -50,7 +50,7 @@ Vosk 对唱歌的识别误差较大，结果只作参考。
 
 ### DeepSeek Harness（dsh）
 
-目标运行时：**dsh 0.2.2-rc.5**，内置 `@deepseek-ai/dsh-mcp-manager`。
+目标运行时：**DeepSeek Harness 应用 0.2.2-rc.5**（以 `DeepSeek Harness.exe` 的 FileVersion 为准，不看 `dsh --version` 或 web profile），内置 `@deepseek-ai/dsh-mcp-manager`。
 
 ```bash
 cd integrations/deepseek-harness
