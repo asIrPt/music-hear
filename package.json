@@ -1,0 +1,35 @@
+{
+  "name": "music-analyzer",
+  "version": "0.1.0",
+  "description": "纯 JavaScript 音乐分析库：音高、调性、音色、旋律、和声、节奏、情感与 LRC 对齐",
+  "type": "module",
+  "main": "music-analyzer.js",
+  "module": "music-analyzer.js",
+  "exports": {
+    ".": "./music-analyzer.js"
+  },
+  "sideEffects": false,
+  "files": [
+    "music-analyzer.js"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/asIrPt/music-hear.git"
+  },
+  "homepage": "https://github.com/asIrPt/music-hear",
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "audio",
+    "music",
+    "pitch-detection",
+    "key-detection",
+    "timbre",
+    "chroma",
+    "emotion",
+    "lrc",
+    "web-audio"
+  ],
+  "license": "MIT"
+}

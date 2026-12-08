@@ -1,0 +1,135 @@
+package main
+
+// ZeroBot 适配：分析语音/音频的调性、旋律、和声、节奏与情感。
+//
+// 前置：启动 integrations/server 的 HTTP 服务。
+// 指令：
+//   听歌              （附带语音/音频）
+//   听歌 <音频直链>
+//
+// 运行：
+//   go mod tidy
+//   go run .
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"regexp"
+	"time"
+
+	zero "github.com/wdvxdr1123/ZeroBot"
+	"github.com/wdvxdr1123/ZeroBot/message"
+)
+
+var (
+	urlPattern = regexp.MustCompile(`https?://[^\s]+`)
+	httpClient = &http.Client{Timeout: 3 * time.Minute}
+)
+
+type analyzeRequest struct {
+	AudioBase64 string `json:"audioBase64"`
+	Filename    string `json:"filename"`
+}
+
+type analyzeResponse struct {
+	OK    bool   `json:"ok"`
+	Text  string `json:"text"`
+	Error string `json:"error"`
+}
+
+func endpoint() string {
+	if value := os.Getenv("MUSIC_ANALYZER_URL"); value != "" {
+		return value
+	}
+	return "http://127.0.0.1:8787/analyze"
+}
+
+func init() {
+	zero.OnCommand("听歌").SetBlock(true).Handle(func(ctx *zero.Ctx) {
+		audioURL := ""
+		for _, segment := range ctx.Event.Message {
+			if segment.Type == "record" || segment.Type == "audio" || segment.Type == "file" {
+				if value, ok := segment.Data["url"]; ok && value != "" {
+					audioURL = value
+					break
+				}
+			}
+		}
+		if audioURL == "" {
+			audioURL = urlPattern.FindString(ctx.Event.RawMessage)
+		}
+		if audioURL == "" {
+			ctx.Send(message.Text("请发送语音/音频，或使用「听歌 <音频直链>」"))
+			return
+		}
+
+		audio, err := downloadAudio(audioURL)
+		if err != nil {
+			ctx.Send(message.Text("下载音频失败：" + err.Error()))
+			return
+		}
+
+		text, err := analyzeAudio(audio)
+		if err != nil {
+			ctx.Send(message.Text("分析失败：" + err.Error()))
+			return
+		}
+		ctx.Send(message.Text(text))
+	})
+}
+
+func downloadAudio(url string) ([]byte, error) {
+	response, err := httpClient.Get(url)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(response.Body, 40*1024*1024))
+}
+
+func analyzeAudio(audio []byte) (string, error) {
+	payload, err := json.Marshal(analyzeRequest{
+		AudioBase64: base64.StdEncoding.EncodeToString(audio),
+		Filename:    "audio.mp3",
+	})
+	if err != nil {
+		return "", err
+	}
+
+	response, err := httpClient.Post(endpoint(), "application/json", bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return "", err
+	}
+
+	var data analyzeResponse
+	if err := json.Unmarshal(body, &data); err != nil {
+		return "", err
+	}
+	if !data.OK {
+		return "", fmt.Errorf("%s", data.Error)
+	}
+	return data.Text, nil
+}
+
+func main() {
+	zero.Run(&zero.Config{
+		NickName:      []string{"Bot"},
+		CommandPrefix: "/",
+		SuperUsers:    []int64{},
+	})
+}

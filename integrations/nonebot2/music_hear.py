@@ -1,0 +1,97 @@
+"""NoneBot2 插件：分析语音/音频的调性、旋律、和声、节奏与情感。
+
+前置：启动 integrations/server 的 HTTP 服务。
+
+指令：
+    发送/回复一条语音后发送「听歌」
+    或「听歌 <音频直链>」
+"""
+import base64
+import os
+from typing import Optional, Tuple
+
+import httpx
+from nonebot import on_command
+from nonebot.adapters.onebot.v11 import Message, MessageEvent
+from nonebot.log import logger
+from nonebot.matcher import Matcher
+from nonebot.params import CommandArg
+from nonebot.plugin import PluginMetadata
+
+__version__ = "0.1.0"
+
+__plugin_meta__ = PluginMetadata(
+    name="音乐分析",
+    description="分析音频的调性、旋律、和声、节奏与情感",
+    usage="发送/回复语音后发送「听歌」，或「听歌 <音频直链>」",
+    type="application",
+    supported_adapters={"~onebot.v11"},
+)
+
+ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
+
+analyze_cmd = on_command("听歌", aliases={"musichear"}, priority=5, block=True)
+
+
+def _guess_filename(url: str) -> str:
+    path = url.split("?", 1)[0]
+    name = path.rsplit("/", 1)[-1]
+    return name or "audio.mp3"
+
+
+def _segment_url(segment) -> Optional[str]:
+    data = segment.data or {}
+    for key in ("url", "file"):
+        value = data.get(key)
+        if isinstance(value, str) and value.startswith(("http://", "https://")):
+            return value
+    return None
+
+
+def _find_audio(event: MessageEvent, text: str) -> Tuple[Optional[str], str]:
+    if text.startswith(("http://", "https://")):
+        return text, _guess_filename(text)
+
+    messages = [event.get_message()]
+    if event.reply:
+        messages.append(event.reply.message)
+
+    for message in messages:
+        for segment in message:
+            if segment.type in ("record", "audio", "file"):
+                url = _segment_url(segment)
+                if url:
+                    data = segment.data or {}
+                    return url, data.get("file_name") or _guess_filename(url)
+    return None, "audio.mp3"
+
+
+@analyze_cmd.handle()
+async def handle_analyze(matcher: Matcher, event: MessageEvent, args: Message = CommandArg()):
+    text = args.extract_plain_text().strip()
+    url, filename = _find_audio(event, text)
+
+    if not url:
+        await matcher.finish(
+            "请发送语音/音频，或回复一条语音后发送「听歌」，也可以使用「听歌 <音频直链>」"
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=180, follow_redirects=True) as client:
+            audio_response = await client.get(url)
+            audio_response.raise_for_status()
+            payload = {
+                "audioBase64": base64.b64encode(audio_response.content).decode("ascii"),
+                "filename": filename,
+            }
+            response = await client.post(ENDPOINT, json=payload)
+            response.raise_for_status()
+            data = response.json()
+    except Exception as exc:
+        logger.exception("music hear request failed")
+        await matcher.finish(f"分析失败：{exc}")
+
+    if not data.get("ok"):
+        await matcher.finish(f"分析失败：{data.get('error', '分析服务返回异常')}")
+
+    await matcher.finish(data["text"])

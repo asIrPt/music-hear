@@ -1,0 +1,15 @@
+{
+  "name": "music-hear-wechat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Wechaty 微信音乐分析适配器",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "qrcode-terminal": "^0.12.0",
+    "wechaty": "^1.20.0"
+  }
+}

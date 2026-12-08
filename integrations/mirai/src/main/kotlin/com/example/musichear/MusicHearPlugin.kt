@@ -1,0 +1,98 @@
+package com.example.musichear
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import net.mamoe.mirai.console.plugin.jvm.JvmPluginDescription
+import net.mamoe.mirai.console.plugin.jvm.KotlinPlugin
+import net.mamoe.mirai.event.GlobalEventChannel
+import net.mamoe.mirai.event.events.FriendMessageEvent
+import net.mamoe.mirai.event.events.GroupMessageEvent
+import net.mamoe.mirai.event.events.MessageEvent
+import net.mamoe.mirai.message.data.Voice
+import org.json.JSONObject
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import java.util.Base64
+
+/**
+ * Mirai 插件：分析语音/音频的调性、旋律、和声、节奏与情感。
+ *
+ * 前置：启动 integrations/server 的 HTTP 服务。
+ *
+ * 指令：
+ *   听歌              （附带语音）
+ *   听歌 <音频直链>
+ */
+object MusicHearPlugin : KotlinPlugin(
+    JvmPluginDescription(
+        id = "com.example.musichear",
+        name = "music-hear",
+        version = "0.1.0",
+    ) {
+        author("you")
+        info("分析音频的调性、旋律、和声、节奏与情感")
+    },
+) {
+    private val endpoint: String =
+        System.getenv("MUSIC_ANALYZER_URL") ?: "http://127.0.0.1:8787/analyze"
+
+    private val http: HttpClient = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(15))
+        .build()
+
+    override fun onEnable() {
+        val events = GlobalEventChannel.parentScope(this)
+        events.subscribeAlways<GroupMessageEvent> { handle(this) }
+        events.subscribeAlways<FriendMessageEvent> { handle(this) }
+    }
+
+    private suspend fun handle(event: MessageEvent) {
+        val plain = event.message.contentToString().trim()
+        if (!plain.startsWith("听歌")) return
+
+        val url = Regex("https?://\\S+").find(plain)?.value
+            ?: event.message.filterIsInstance<Voice>().firstOrNull()?.url
+
+        if (url.isNullOrBlank()) {
+            event.subject.sendMessage("请发送语音/音频，或使用「听歌 <音频直链>」")
+            return
+        }
+
+        try {
+            val audio = download(url)
+            val payload = JSONObject()
+                .put("audioBase64", Base64.getEncoder().encodeToString(audio))
+                .put("filename", "audio.mp3")
+
+            val request = HttpRequest.newBuilder(URI.create(endpoint))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(180))
+                .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
+                .build()
+
+            val response = withContext(Dispatchers.IO) {
+                http.send(request, HttpResponse.BodyHandlers.ofString())
+            }
+            val json = JSONObject(response.body())
+            val reply = if (json.optBoolean("ok")) {
+                json.optString("text")
+            } else {
+                "分析失败：" + json.optString("error")
+            }
+            event.subject.sendMessage(reply)
+        } catch (e: Exception) {
+            event.subject.sendMessage("分析失败：${e.message}")
+        }
+    }
+
+    private fun download(url: String): ByteArray {
+        val request = HttpRequest.newBuilder(URI.create(url))
+            .timeout(Duration.ofSeconds(120))
+            .GET()
+            .build()
+        return http.send(request, HttpResponse.BodyHandlers.ofByteArray()).body()
+    }
+}

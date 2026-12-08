@@ -1,0 +1,109 @@
+/**
+ * 微信（Wechaty）适配：分析语音/音频的调性、旋律、和声、节奏与情感。
+ *
+ * 前置：
+ *   npm install
+ *   安装并配置一个 Wechaty puppet（如 wechaty-puppet-wechat4u），
+ *   并通过 WECHATY_PUPPET 环境变量指定。
+ *   启动 integrations/server 的 HTTP 服务。
+ *
+ * 环境变量：
+ *   MUSIC_ANALYZER_URL   默认 http://127.0.0.1:8787/analyze
+ *   WECHAT_AUTO_VOICE    默认 true，是否自动分析所有语音消息
+ *
+ * 用法：
+ *   直接发送语音（自动分析）
+ *   或发送「听歌 <音频URL>」
+ *
+ * 注意：微信语音常见 SILK 格式，服务端需要能处理（ffmpeg 通常需额外转换）。
+ */
+import * as wechaty from 'wechaty';
+import qrcodeTerminal from 'qrcode-terminal';
+
+const { WechatyBuilder, ScanStatus } = wechaty;
+const MessageType = wechaty.MessageType || { Audio: 2, Attachment: 1 };
+
+const ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
+const AUTO_VOICE = (process.env.WECHAT_AUTO_VOICE || 'true').toLowerCase() !== 'false';
+const AUDIO_EXT = /\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|amr|silk|slk)$/i;
+
+const bot = WechatyBuilder.build({
+  name: 'music-hear',
+  puppet: process.env.WECHATY_PUPPET || undefined,
+});
+
+bot.on('scan', (qrcode, status) => {
+  if (status === ScanStatus.Waiting || status === ScanStatus.Timeout) {
+    qrcodeTerminal.generate(qrcode, { small: true });
+    console.log(`扫码登录：https://wechaty.js.org/qrcode/${encodeURIComponent(qrcode)}`);
+  }
+});
+
+bot.on('login', (user) => {
+  console.log(`微信机器人已登录：${user}`);
+});
+
+bot.on('message', async (msg) => {
+  if (msg.self()) return;
+
+  const text = (msg.text() || '').trim();
+  const urlMatch = /^听歌\s+(https?:\/\/\S+)/.exec(text);
+
+  try {
+    if (urlMatch) {
+      const url = urlMatch[1];
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`下载音频失败：HTTP ${response.status}`);
+      const buffer = Buffer.from(await response.arrayBuffer());
+      const filename = url.split('?')[0].split('/').pop() || 'audio.mp3';
+      const data = await analyze(buffer, filename);
+      await msg.say((data.text || '分析完成').slice(0, 1500));
+      return;
+    }
+
+    const audio = await pickAudio(msg);
+    if (!audio) return;
+    if (msg.type() === MessageType.Audio && !AUTO_VOICE) return;
+
+    const buffer = await audio.fileBox.toBuffer();
+    const data = await analyze(buffer, audio.filename);
+    await msg.say((data.text || '分析完成').slice(0, 1500));
+  } catch (err) {
+    await msg.say(`分析失败：${(err && err.message) || err}`);
+  }
+});
+
+async function pickAudio(msg) {
+  const type = msg.type();
+  if (type !== MessageType.Audio && type !== MessageType.Attachment) return null;
+
+  const fileBox = await msg.toFileBox();
+  const name = fileBox.name || '';
+
+  if (type === MessageType.Audio) {
+    return { fileBox, filename: name || 'voice.silk' };
+  }
+  if (AUDIO_EXT.test(name)) {
+    return { fileBox, filename: name };
+  }
+  return null;
+}
+
+async function analyze(buffer, filename) {
+  const response = await fetch(ENDPOINT, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      audioBase64: buffer.toString('base64'),
+      filename,
+    }),
+  });
+  const data = await response.json();
+  if (!data.ok) throw new Error(data.error || '分析服务返回异常');
+  return data;
+}
+
+bot.start().catch((err) => {
+  console.error('微信机器人启动失败：', err);
+  process.exit(1);
+});

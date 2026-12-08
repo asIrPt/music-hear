@@ -1,0 +1,1600 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>音乐分析 · AI 听觉测试台</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0b10;
+    --panel: #14151d;
+    --panel-2: #191b25;
+    --line: #262938;
+    --text: #e9eaf2;
+    --muted: #969db5;
+    --faint: #7c839c;
+    --accent: #8b7cff;
+    --accent-2: #4fd1c5;
+    --danger: #ff7b7b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(900px 520px at 12% -12%, rgba(112, 86, 255, 0.17), transparent 62%),
+      radial-gradient(760px 420px at 100% 0%, rgba(79, 209, 197, 0.08), transparent 58%),
+      var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  [hidden] { display: none !important; }
+  button { font: inherit; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 44px 24px 90px; }
+  .hero h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: .3px; font-weight: 700; }
+  .hero h1 span {
+    background: linear-gradient(90deg, #d6d0ff, #8b7cff 55%, #4fd1c5);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .hero p { margin: 0; color: var(--muted); font-size: 14px; }
+  .hero .privacy { margin-top: 10px; font-size: 12px; color: var(--faint); }
+
+  .banner {
+    margin-top: 18px;
+    border: 1px solid rgba(255, 123, 123, .35);
+    background: rgba(255, 123, 123, .08);
+    color: #ffc9c9;
+    border-radius: 12px;
+    padding: 12px 16px;
+    font-size: 13px;
+  }
+  .banner code {
+    background: rgba(0, 0, 0, .35);
+    border: 1px solid rgba(255, 255, 255, .1);
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 12px;
+  }
+
+  .dropzone {
+    margin-top: 26px;
+    border: 1px dashed #343850;
+    border-radius: 18px;
+    padding: 42px 22px;
+    text-align: center;
+    background: rgba(20, 21, 30, .72);
+    cursor: pointer;
+    transition: border-color .16s, background .16s, transform .16s;
+  }
+  .dropzone:hover, .dropzone.drag {
+    border-color: var(--accent);
+    background: rgba(38, 32, 70, .55);
+  }
+  .dropzone.drag { transform: scale(1.005); }
+  .dropzone h2 { font-size: 16px; margin: 0 0 6px; font-weight: 600; }
+  .dropzone p { margin: 0; color: var(--muted); font-size: 13px; }
+  .link-btn {
+    background: none; border: none; color: #b7adff; cursor: pointer;
+    padding: 0 2px; text-decoration: underline; text-underline-offset: 3px;
+  }
+  .link-btn:hover { color: #d6d0ff; }
+
+  .status {
+    margin-top: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: rgba(139, 124, 255, .08);
+    border: 1px solid rgba(139, 124, 255, .25);
+    font-size: 13px;
+    color: #cfcaff;
+  }
+  .status.error {
+    background: rgba(255, 123, 123, .08);
+    border-color: rgba(255, 123, 123, .3);
+    color: #ffc9c9;
+  }
+  .spinner {
+    width: 14px; height: 14px; flex: none;
+    border: 2px solid rgba(255, 255, 255, .18);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .player {
+    margin-top: 18px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 14px 16px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+  .player audio { flex: 1 1 320px; height: 38px; min-width: 260px; }
+  .filemeta { font-size: 12px; color: var(--muted); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 18px;
+  }
+  @media (max-width: 840px) {
+    .grid { grid-template-columns: 1fr; }
+    .wrap { padding: 28px 16px 70px; }
+    .hero h1 { font-size: 24px; }
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 18px 20px;
+  }
+  .card h2 {
+    margin: 0 0 14px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 1.6px;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .card-head h2 { margin-bottom: 12px; }
+
+  .key-main { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  #keyName {
+    font-size: 36px;
+    font-weight: 700;
+    letter-spacing: .5px;
+    background: linear-gradient(90deg, #d9d3ff, #8b7cff 55%, #4fd1c5);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  #keyConf { font-size: 12px; color: var(--muted); }
+  .bar {
+    margin-top: 10px;
+    height: 6px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, .07);
+    overflow: hidden;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #6f5cff, #4fd1c5);
+    transition: width .5s ease;
+  }
+  .candidates { list-style: none; margin: 14px 0 0; padding: 0; }
+  .candidates li {
+    display: flex; justify-content: space-between; gap: 10px;
+    padding: 5px 0; font-size: 13px; color: #c8cbdc;
+    border-bottom: 1px solid rgba(255, 255, 255, .05);
+  }
+  .candidates li:last-child { border-bottom: none; }
+  .candidates b { font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+  .chart { width: 100%; display: block; }
+  #chromaChart { height: 138px; margin-top: 12px; }
+  #pitchChart { height: 186px; margin-top: 14px; }
+  #radarChart { height: 224px; margin: 6px auto 0; }
+  #micSpectrum { height: 92px; margin-top: 14px; }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 520px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .stats div {
+    background: var(--panel-2);
+    border: 1px solid rgba(255, 255, 255, .05);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .stats span { display: block; font-size: 10px; color: var(--faint); letter-spacing: .5px; }
+  .stats strong { display: block; font-size: 14px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  .top-notes { margin-top: 14px; display: grid; gap: 6px; }
+  .note-row { display: grid; grid-template-columns: 46px 1fr 42px; align-items: center; gap: 10px; }
+  .note-name { font-size: 12px; color: #cfd2e2; font-variant-numeric: tabular-nums; }
+  .note-bar { height: 7px; background: rgba(255, 255, 255, .06); border-radius: 99px; overflow: hidden; }
+  .note-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #8b7cff, #4fd1c5); }
+  .note-pct { font-size: 11px; color: var(--faint); text-align: right; font-variant-numeric: tabular-nums; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .chip {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: rgba(139, 124, 255, .12);
+    border: 1px solid rgba(139, 124, 255, .28);
+    color: #cfc8ff;
+  }
+  table.timbre { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 12.5px; }
+  table.timbre td { padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, .05); }
+  table.timbre tr:last-child td { border-bottom: none; }
+  table.timbre td:first-child { color: var(--muted); }
+  table.timbre td:last-child { text-align: right; color: #dfe2ef; font-variant-numeric: tabular-nums; }
+
+  .overview { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .overview div {
+    background: var(--panel-2);
+    border: 1px solid rgba(255, 255, 255, .05);
+    border-radius: 10px;
+    padding: 9px 12px;
+  }
+  .overview dt { font-size: 10.5px; color: var(--faint); letter-spacing: .5px; margin: 0; }
+  .overview dd { margin: 2px 0 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .json-card { margin-top: 16px; }
+
+  .span-2 { grid-column: 1 / -1; }
+
+  .emotion-tags { display: flex; flex-wrap: wrap; gap: 8px; }
+  .emotion-tags .chip { font-size: 13px; padding: 5px 12px; }
+  .emotion-tags .chip.primary {
+    background: linear-gradient(135deg, rgba(139, 124, 255, .35), rgba(79, 209, 197, .22));
+    border-color: rgba(139, 124, 255, .6);
+    color: #fff;
+    font-weight: 600;
+  }
+  .emotion-tags .chip b { font-weight: 400; opacity: .65; margin-left: 3px; }
+  .emotion-summary { color: #b9bfd4; font-size: 13px; margin: 10px 0 0; }
+  .dims {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 20px;
+    margin-top: 16px;
+  }
+  @media (max-width: 640px) { .dims { grid-template-columns: 1fr; } }
+  .dim {
+    display: grid;
+    grid-template-columns: 60px 1fr 34px;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .dim-bar { height: 7px; background: rgba(255, 255, 255, .07); border-radius: 99px; overflow: hidden; }
+  .dim-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #8b7cff, #4fd1c5); }
+  .dim b { text-align: right; font-weight: 500; color: #cfd2e2; font-variant-numeric: tabular-nums; }
+
+  .progression { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; min-height: 20px; }
+  .chord-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 42px;
+    padding: 6px 8px;
+    border-radius: 9px;
+    background: var(--panel-2);
+    border: 1px solid rgba(255, 255, 255, .06);
+  }
+  .chord-chip b { font-size: 13px; color: #cfc8ff; line-height: 1.3; }
+  .chord-chip span { font-size: 10px; color: var(--faint); line-height: 1.3; }
+
+  .interval-rows { margin-top: 14px; display: grid; gap: 7px; }
+  .mini-row {
+    display: grid;
+    grid-template-columns: 76px 1fr 40px;
+    gap: 10px;
+    align-items: center;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .mini-bar { height: 6px; background: rgba(255, 255, 255, .06); border-radius: 99px; overflow: hidden; }
+  .mini-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #8b7cff, #4fd1c5); }
+  .mini-pct { text-align: right; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+  .lyric-actions { display: flex; gap: 8px; }
+  .lyrics-meta { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+  .lyrics-list { display: flex; flex-direction: column; gap: 2px; max-height: 360px; overflow: auto; }
+  .lyric-line {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr) auto;
+    gap: 14px;
+    align-items: baseline;
+    padding: 9px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .lyric-line:hover { background: rgba(255, 255, 255, .04); }
+  .lyric-line.active { background: rgba(139, 124, 255, .13); border-color: rgba(139, 124, 255, .32); }
+  .lyric-time { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .lyric-text { font-size: 14px; color: #e3e5f0; }
+  .lyric-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .lyric-tag {
+    font-size: 10.5px;
+    color: var(--muted);
+    background: rgba(255, 255, 255, .05);
+    border-radius: 99px;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
+  @media (max-width: 640px) {
+    .lyric-line { grid-template-columns: 52px minmax(0, 1fr); }
+    .lyric-tags { display: none; }
+  }
+
+  .json-card pre {
+    margin: 0;
+    max-height: 340px;
+    overflow: auto;
+    background: #0c0d13;
+    border: 1px solid rgba(255, 255, 255, .06);
+    border-radius: 12px;
+    padding: 14px 16px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #c9d0e5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  .copy-btn {
+    background: rgba(139, 124, 255, .14);
+    border: 1px solid rgba(139, 124, 255, .35);
+    color: #d2cbff;
+    border-radius: 9px;
+    padding: 7px 14px;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background .15s, border-color .15s;
+  }
+  .copy-btn:hover { background: rgba(139, 124, 255, .24); border-color: rgba(139, 124, 255, .55); }
+
+  details.mic { margin-top: 16px; padding: 0; overflow: hidden; }
+  details.mic summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 16px 20px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #cfd2e2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  details.mic summary::-webkit-details-marker { display: none; }
+  details.mic summary::after { content: "展开"; font-size: 11px; color: var(--faint); font-weight: 400; }
+  details.mic[open] summary::after { content: "收起"; }
+  .mic-body { padding: 0 20px 20px; }
+  .mic-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .mic-btn {
+    background: linear-gradient(135deg, #6f5cff, #4fd1c5);
+    border: none;
+    color: #0b0c11;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 9px 18px;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  .mic-btn.active { background: linear-gradient(135deg, #ff7b7b, #ffb36b); }
+  .mic-btn:disabled { opacity: .55; cursor: wait; }
+  .mic-hint { font-size: 12px; color: var(--faint); }
+  .mic-readout {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 640px) { .mic-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .mic-readout div {
+    background: var(--panel-2);
+    border: 1px solid rgba(255, 255, 255, .05);
+    border-radius: 10px;
+    padding: 9px 12px;
+  }
+  .mic-readout span { display: block; font-size: 10.5px; color: var(--faint); }
+  .mic-readout strong { display: block; margin-top: 2px; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .mic-readout strong.mono { font-size: 13.5px; color: #cfc8ff; }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 34px;
+    transform: translate(-50%, 16px);
+    background: #23253a;
+    border: 1px solid rgba(255, 255, 255, .12);
+    color: #e9eaf2;
+    font-size: 13px;
+    padding: 9px 18px;
+    border-radius: 99px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .22s, transform .22s;
+    z-index: 50;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  .muted { color: var(--faint); font-size: 12px; }
+  footer { margin-top: 28px; text-align: center; font-size: 11.5px; color: #5f667d; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <h1>音乐分析 · <span>AI 听觉测试台</span></h1>
+    <p>上传一段音乐，得到调性、旋律走向、和声进行、音色与情感倾向，并生成可直接喂给 AI 的结构化结果。</p>
+    <p class="privacy">全部计算在本地浏览器完成，音频不会上传到任何服务器。</p>
+  </header>
+
+  <div id="fileWarn" class="banner" hidden></div>
+
+  <section id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="选择或拖入音频文件">
+    <input id="fileInput" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac,.opus" hidden>
+    <h2>拖入音频文件</h2>
+    <p>或 <button type="button" id="pickBtn" class="link-btn">点击选择</button>，支持 mp3 / wav / flac / m4a / ogg，也可同时拖入 .lrc 歌词</p>
+  </section>
+
+  <section id="status" class="status" hidden></section>
+
+  <section id="playerBar" class="player" hidden>
+    <audio id="audio" controls preload="metadata"></audio>
+    <div id="fileMeta" class="filemeta"></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="grid">
+      <article class="card span-2 emotion-card">
+        <h2>情感倾向</h2>
+        <div id="emotionTags" class="emotion-tags"></div>
+        <p id="emotionSummary" class="emotion-summary"></p>
+        <div id="emotionDims" class="dims"></div>
+        <p class="muted" style="margin: 12px 0 0">基于调式、和声、节奏、音色与力度的启发式推断，仅供参考。</p>
+      </article>
+
+      <article class="card">
+        <h2>调性</h2>
+        <div class="key-main">
+          <span id="keyName">—</span>
+          <span id="keyConf"></span>
+        </div>
+        <div class="bar"><i id="keyBar"></i></div>
+        <ul id="keyCandidates" class="candidates"></ul>
+        <canvas id="chromaChart" class="chart"></canvas>
+      </article>
+
+      <article class="card">
+        <h2>音高</h2>
+        <div id="pitchStats" class="stats"></div>
+        <canvas id="pitchChart" class="chart"></canvas>
+        <div id="topNotes" class="top-notes"></div>
+      </article>
+
+      <article class="card">
+        <h2>旋律走向</h2>
+        <div id="melodyStats" class="stats"></div>
+        <div id="intervalRows" class="interval-rows"></div>
+      </article>
+
+      <article class="card">
+        <h2>和声走向</h2>
+        <div id="progression" class="progression"></div>
+        <div id="harmonyStats" class="stats"></div>
+      </article>
+
+      <article class="card">
+        <h2>音色</h2>
+        <canvas id="radarChart" class="chart"></canvas>
+        <div id="timbreLabels" class="chips"></div>
+        <table id="timbreTable" class="timbre"></table>
+      </article>
+
+      <article class="card">
+        <h2>节奏与力度</h2>
+        <div id="rhythmStats" class="stats"></div>
+      </article>
+
+      <article class="card span-2">
+        <h2>概览</h2>
+        <dl id="overview" class="overview"></dl>
+      </article>
+
+      <article class="card span-2 lyrics-card">
+        <div class="card-head">
+          <h2>歌词对齐</h2>
+          <div class="lyric-actions">
+            <button id="lyricsPickBtn" class="copy-btn" type="button">导入 LRC</button>
+            <input id="lyricsInput" type="file" accept=".lrc,.txt,text/plain" hidden>
+          </div>
+        </div>
+        <p id="lyricsMeta" class="lyrics-meta">导入 .lrc 后，会按时间轴把每句歌词与旋律、和弦、响度对齐。也可以把 .lrc 和音频一起拖进上方区域。</p>
+        <div id="lyricsList" class="lyrics-list"></div>
+      </article>
+    </div>
+
+    <article class="card json-card">
+      <div class="card-head">
+        <h2>给 AI 的 JSON</h2>
+        <button id="copyBtn" class="copy-btn" type="button">复制 JSON</button>
+      </div>
+      <pre id="jsonOut"></pre>
+    </article>
+  </section>
+
+  <details class="card mic">
+    <summary>实时麦克风测试</summary>
+    <div class="mic-body">
+      <div class="mic-top">
+        <button id="micBtn" class="mic-btn" type="button">开始监听</button>
+        <span class="mic-hint">首次使用需允许麦克风权限，建议在安静环境下测试。</span>
+      </div>
+      <div class="mic-readout">
+        <div><span>当前音高</span><strong id="micNote" class="mono">—</strong></div>
+        <div><span>实时调性</span><strong id="micKey" class="mono">—</strong></div>
+        <div><span>亮度</span><strong id="micBright">—</strong></div>
+        <div><span>噪声感</span><strong id="micNoise">—</strong></div>
+      </div>
+      <canvas id="micSpectrum" class="chart"></canvas>
+    </div>
+  </details>
+
+  <footer>music-analyzer.js · 纯 JavaScript 实现 · 无外部依赖</footer>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+  // file:// 下 ES Module 会被浏览器拦截，提前给出提示
+  if (location.protocol === 'file:') {
+    const warn = document.getElementById('fileWarn');
+    warn.hidden = false;
+    warn.innerHTML =
+      '当前通过 file:// 打开，浏览器会拦截 ES Module。请在 <code>d:\\音乐分析</code> 目录启动静态服务器，' +
+      '例如 <code>python -m http.server 5173</code>，然后访问 <code>http://localhost:5173/</code>。';
+  }
+</script>
+
+<script type="module">
+import { analyzeAudioBuffer, NOTE_NAMES, RealtimeAnalyzer, parseLRC, alignLyrics } from './music-analyzer.js';
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  dropzone: $('dropzone'),
+  fileInput: $('fileInput'),
+  pickBtn: $('pickBtn'),
+  status: $('status'),
+  playerBar: $('playerBar'),
+  audio: $('audio'),
+  fileMeta: $('fileMeta'),
+  results: $('results'),
+  keyName: $('keyName'),
+  keyConf: $('keyConf'),
+  keyBar: $('keyBar'),
+  keyCandidates: $('keyCandidates'),
+  chromaChart: $('chromaChart'),
+  pitchStats: $('pitchStats'),
+  pitchChart: $('pitchChart'),
+  topNotes: $('topNotes'),
+  melodyStats: $('melodyStats'),
+  intervalRows: $('intervalRows'),
+  progression: $('progression'),
+  harmonyStats: $('harmonyStats'),
+  rhythmStats: $('rhythmStats'),
+  emotionTags: $('emotionTags'),
+  emotionSummary: $('emotionSummary'),
+  emotionDims: $('emotionDims'),
+  radarChart: $('radarChart'),
+  timbreLabels: $('timbreLabels'),
+  timbreTable: $('timbreTable'),
+  overview: $('overview'),
+  lyricsPickBtn: $('lyricsPickBtn'),
+  lyricsInput: $('lyricsInput'),
+  lyricsMeta: $('lyricsMeta'),
+  lyricsList: $('lyricsList'),
+  jsonOut: $('jsonOut'),
+  copyBtn: $('copyBtn'),
+  toast: $('toast'),
+  micBtn: $('micBtn'),
+  micNote: $('micNote'),
+  micKey: $('micKey'),
+  micBright: $('micBright'),
+  micNoise: $('micNoise'),
+  micSpectrum: $('micSpectrum'),
+};
+
+const state = {
+  result: null,
+  file: null,
+  url: null,
+  busy: false,
+  resizeTimer: 0,
+  lyrics: null,
+  lyricsFileName: null,
+  alignment: null,
+};
+
+const COLORS = {
+  grid: 'rgba(255,255,255,0.07)',
+  muted: '#7c839c',
+  text: '#dfe2ef',
+  bar: 'rgba(120,132,180,0.85)',
+  accent: '#8b7cff',
+  accent2: '#4fd1c5',
+};
+
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function fmtDur(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function fmtClock(seconds) {
+  const s = Math.max(0, seconds);
+  const rest = s % 60;
+  return `${Math.floor(s / 60)}:${rest.toFixed(1).padStart(4, '0')}`;
+}
+
+/** LRC 文件可能使用 UTF-8 或 GBK/GB18030，先尝试严格 UTF-8，失败则回退 */
+function decodeLyricsText(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    try {
+      text = new TextDecoder('gb18030').decode(bytes);
+    } catch {
+      text = new TextDecoder().decode(bytes);
+    }
+  }
+  return text.replace(/^\uFEFF/, '');
+}
+
+function toast(message) {
+  els.toast.textContent = message;
+  els.toast.classList.add('show');
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => els.toast.classList.remove('show'), 2200);
+}
+
+function setStatus(message, isError = false) {
+  if (!message) {
+    els.status.hidden = true;
+    els.status.textContent = '';
+    return;
+  }
+  els.status.hidden = false;
+  els.status.classList.toggle('error', isError);
+  els.status.innerHTML = isError
+    ? `<span style="color:${COLORS.muted}">!</span><span>${esc(message)}</span>`
+    : `<span class="spinner"></span><span>${esc(message)}</span>`;
+}
+
+/* ---------------- 文件与播放 ---------------- */
+
+els.pickBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  els.fileInput.click();
+});
+
+els.dropzone.addEventListener('click', () => els.fileInput.click());
+els.dropzone.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    els.fileInput.click();
+  }
+});
+els.dropzone.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  els.dropzone.classList.add('drag');
+});
+els.dropzone.addEventListener('dragleave', () => els.dropzone.classList.remove('drag'));
+els.dropzone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  els.dropzone.classList.remove('drag');
+  const files = Array.from(e.dataTransfer.files || []);
+  const audioFile = files.find(
+    (file) => (file.type && file.type.startsWith('audio/')) || /\.(mp3|wav|flac|m4a|ogg|aac|opus|webm)$/i.test(file.name),
+  );
+  const lyricFile = files.find((file) => /\.(lrc|txt)$/i.test(file.name) || file.type === 'text/plain');
+  if (audioFile) handleFile(audioFile);
+  if (lyricFile) handleLyricsFile(lyricFile);
+});
+els.fileInput.addEventListener('change', () => {
+  if (els.fileInput.files && els.fileInput.files[0]) handleFile(els.fileInput.files[0]);
+});
+
+async function handleFile(file) {
+  if (state.busy) return;
+  const looksAudio = (file.type && file.type.startsWith('audio/')) || /\.(mp3|wav|flac|m4a|ogg|aac|opus|webm)$/i.test(file.name);
+  if (!looksAudio) {
+    toast('请选择音频文件');
+    return;
+  }
+
+  state.busy = true;
+  state.alignment = null;
+  els.results.hidden = true;
+  setStatus(`正在解码 ${file.name} …`);
+
+  try {
+    if (state.url) URL.revokeObjectURL(state.url);
+    state.url = URL.createObjectURL(file);
+    els.audio.src = state.url;
+    els.audio.load();
+    els.playerBar.hidden = false;
+    els.fileMeta.textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) throw new Error('当前浏览器不支持 Web Audio API');
+
+    const ctx = new AudioCtx();
+    let buffer;
+    try {
+      buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+    } finally {
+      if (typeof ctx.close === 'function') ctx.close().catch(() => {});
+    }
+
+    setStatus('正在分析音高、调性与音色 …');
+    // 让状态提示先渲染，再进入同步计算
+    await new Promise((r) => setTimeout(r, 40));
+
+    const started = performance.now();
+    const result = analyzeAudioBuffer(buffer, { frameSize: 4096, hopSize: 2048 });
+    const elapsed = performance.now() - started;
+
+    state.result = result;
+    state.file = file;
+    renderAll(result, file, elapsed);
+    els.results.hidden = false;
+    if (state.lyrics) alignAndRenderLyrics();
+    else renderLyrics();
+    setStatus('');
+    toast('分析完成');
+  } catch (err) {
+    console.error(err);
+    setStatus(`分析失败：${err && err.message ? err.message : err}（可尝试 mp3 / wav 格式）`, true);
+    els.results.hidden = true;
+  } finally {
+    state.busy = false;
+    els.fileInput.value = '';
+  }
+}
+
+/* ---------------- 歌词 LRC 对齐 ---------------- */
+
+els.lyricsPickBtn.addEventListener('click', () => els.lyricsInput.click());
+els.lyricsInput.addEventListener('change', () => {
+  const file = els.lyricsInput.files && els.lyricsInput.files[0];
+  if (file) handleLyricsFile(file);
+  els.lyricsInput.value = '';
+});
+
+async function handleLyricsFile(file) {
+  try {
+    const text = decodeLyricsText(await file.arrayBuffer());
+    const parsed = parseLRC(text);
+    if (!parsed.lines.length) {
+      toast('没有找到 LRC 时间戳，请使用标准 .lrc 文件');
+      return;
+    }
+    state.lyrics = parsed;
+    state.lyricsFileName = file.name;
+    state.alignment = null;
+    if (state.result) alignAndRenderLyrics();
+    else renderLyrics();
+    toast(`已导入 ${parsed.lines.length} 句歌词`);
+  } catch (err) {
+    console.error(err);
+    toast(`歌词读取失败：${err && err.message ? err.message : err}`);
+  }
+}
+
+function alignAndRenderLyrics() {
+  if (!state.result || !state.lyrics) return;
+  try {
+    state.alignment = alignLyrics(state.result, state.lyrics);
+  } catch (err) {
+    console.error(err);
+    toast('歌词对齐失败');
+    return;
+  }
+  renderLyrics();
+  renderJson(state.result, state.file);
+  drawPitchChart();
+}
+
+function renderLyrics() {
+  if (!state.lyrics) {
+    els.lyricsMeta.textContent =
+      '导入 .lrc 后，会按时间轴把每句歌词与旋律、和弦、响度对齐。也可以把 .lrc 和音频一起拖进上方区域。';
+    els.lyricsList.innerHTML = '';
+    return;
+  }
+
+  if (!state.alignment) {
+    els.lyricsMeta.textContent = `已读取 ${state.lyricsFileName || '歌词'}，共 ${state.lyrics.lines.length} 句，等待音频分析后对齐。`;
+    els.lyricsList.innerHTML = state.lyrics.lines
+      .slice(0, 40)
+      .map(
+        (line) =>
+          `<div class="lyric-line"><span class="lyric-time">${fmtClock(line.time)}</span>` +
+          `<span class="lyric-text">${esc(line.text)}</span></div>`,
+      )
+      .join('');
+    return;
+  }
+
+  const alignment = state.alignment;
+  const meta = alignment.meta || {};
+  const title = meta.ti || state.lyricsFileName || '歌词';
+  els.lyricsMeta.textContent = `${title} · ${alignment.lineCount} 句 · ${Math.round(
+    alignment.noteLineRatio * 100,
+  )}% 的句子匹配到旋律`;
+
+  els.lyricsList.innerHTML = alignment.lines
+    .map((line) => {
+      const tags = [];
+      if (line.noteCount > 0) tags.push(`${line.noteCount} 音`);
+      if (line.range) tags.push(`${line.range.low}–${line.range.high}`);
+      if (line.noteCount > 0) tags.push(line.contour.direction);
+      if (line.primaryChord) tags.push(line.primaryChord.roman || line.primaryChord.symbol);
+      if (line.loudnessDb != null) tags.push(`${line.loudnessDb.toFixed(0)} dB`);
+      return (
+        `<div class="lyric-line" data-index="${line.index}">` +
+        `<span class="lyric-time">${fmtClock(line.time)}</span>` +
+        `<span class="lyric-text">${esc(line.text)}</span>` +
+        `<span class="lyric-tags">${tags
+          .map((tag) => `<span class="lyric-tag">${esc(tag)}</span>`)
+          .join('')}</span>` +
+        `</div>`
+      );
+    })
+    .join('');
+
+  els.lyricsList.querySelectorAll('.lyric-line').forEach((row) => {
+    row.addEventListener('click', () => {
+      const line = alignment.lines[Number(row.dataset.index)];
+      if (!line) return;
+      els.audio.currentTime = line.time;
+      if (els.audio.paused) els.audio.play().catch(() => {});
+    });
+  });
+
+  updateActiveLyric();
+}
+
+function updateActiveLyric() {
+  if (!state.alignment) return;
+  const current = els.audio.currentTime + 0.05;
+  let activeIndex = -1;
+  for (let i = 0; i < state.alignment.lines.length; i++) {
+    if (state.alignment.lines[i].time <= current) activeIndex = i;
+    else break;
+  }
+  const rows = els.lyricsList.querySelectorAll('.lyric-line');
+  rows.forEach((row, index) => row.classList.toggle('active', index === activeIndex));
+}
+
+/* ---------------- 结果渲染 ---------------- */
+
+function renderAll(result, file, elapsed) {
+  renderEmotion(result);
+  renderKey(result);
+  renderPitch(result);
+  renderMelody(result);
+  renderHarmony(result);
+  renderTimbre(result);
+  renderRhythm(result);
+  renderOverview(result, file, elapsed);
+  renderJson(result, file);
+
+  requestAnimationFrame(() => {
+    drawChroma(result);
+    drawPitchChart();
+    drawRadar(result);
+  });
+}
+
+function renderEmotion(result) {
+  const emotion = result.emotion;
+  els.emotionTags.innerHTML = emotion.labels
+    .map(
+      (label, index) =>
+        `<span class="chip ${index === 0 ? 'primary' : ''}">${esc(label.name)}<b>${label.score}</b></span>`,
+    )
+    .join('');
+  els.emotionSummary.textContent = emotion.summary;
+
+  const dims = [
+    ['愉悦度', emotion.dimensions.valence],
+    ['唤醒度', emotion.dimensions.arousal],
+    ['紧张度', emotion.dimensions.tension],
+    ['温暖度', emotion.dimensions.warmth],
+  ];
+  els.emotionDims.innerHTML = dims
+    .map(
+      ([label, value]) =>
+        `<div class="dim"><span>${label}</span>` +
+        `<div class="dim-bar"><i style="width:${value}%"></i></div>` +
+        `<b>${value}</b></div>`,
+    )
+    .join('');
+}
+
+function renderMelody(result) {
+  const melody = result.melody;
+  const contour = melody.contour;
+  const changeText =
+    contour.direction === '平稳' ? '平稳' : `${contour.direction} ${contour.changeSemitones > 0 ? '+' : ''}${contour.changeSemitones.toFixed(1)} 半音`;
+  const items = [
+    ['走向', changeText],
+    ['音符数', String(melody.noteCount)],
+    ['级进占比', `${Math.round(melody.intervals.stepRatio * 100)}%`],
+    ['跳进占比', `${Math.round(melody.intervals.leapRatio * 100)}%`],
+  ];
+  els.melodyStats.innerHTML = items
+    .map(([label, value]) => `<div><span>${label}</span><strong>${esc(value)}</strong></div>`)
+    .join('');
+
+  els.intervalRows.innerHTML = melody.intervals.histogram
+    .map(
+      (bucket) =>
+        `<div class="mini-row"><span>${bucket.label}</span>` +
+        `<div class="mini-bar"><i style="width:${Math.round(bucket.ratio * 100)}%"></i></div>` +
+        `<span class="mini-pct">${Math.round(bucket.ratio * 100)}%</span></div>`,
+    )
+    .join('');
+}
+
+function renderHarmony(result) {
+  const harmony = result.harmony;
+
+  const chips = [];
+  for (const chord of harmony.chords) {
+    const label = chord.roman || chord.symbol;
+    const last = chips[chips.length - 1];
+    if (!last || last.label !== label) chips.push({ label, symbol: chord.symbol });
+  }
+  els.progression.innerHTML = chips.length
+    ? chips
+        .slice(0, 24)
+        .map((chip) => `<div class="chord-chip"><b>${esc(chip.label)}</b><span>${esc(chip.symbol)}</span></div>`)
+        .join('') + (chips.length > 24 ? '<span class="muted">…</span>' : '')
+    : '<span class="muted">未检测到稳定和弦。</span>';
+
+  const hasChords = harmony.chords.length > 0;
+  const items = [
+    ['大三和弦', `${Math.round(harmony.majorTriadRatio * 100)}%`],
+    ['小三和弦', `${Math.round(harmony.minorTriadRatio * 100)}%`],
+    ['调内和弦', hasChords ? `${Math.round(harmony.diatonicRatio * 100)}%` : '—'],
+    ['变化音', harmony.chromaticRatio == null ? '—' : `${Math.round(harmony.chromaticRatio * 100)}%`],
+    ['变化频率', `${harmony.changeRatePerMinute.toFixed(1)} 次/分`],
+    ['常见进行', harmony.transitions[0] ? `${harmony.transitions[0].from}→${harmony.transitions[0].to}` : '—'],
+  ];
+  els.harmonyStats.innerHTML = items
+    .map(([label, value]) => `<div><span>${label}</span><strong>${esc(value)}</strong></div>`)
+    .join('');
+}
+
+function renderRhythm(result) {
+  const rhythm = result.rhythm;
+  const dynamics = result.dynamics;
+  const items = [
+    ['BPM', rhythm.bpm ? `≈ ${Math.round(rhythm.bpm)}` : '—'],
+    ['速度', rhythm.tempoLabel],
+    ['起音密度', `${rhythm.onsetRate.toFixed(1)} 次/秒`],
+    ['节奏规整度', `${Math.round(rhythm.regularity * 100)}%`],
+    ['力度趋势', dynamics.trendLabel],
+    ['力度波动', `${dynamics.variabilityDb.toFixed(1)} dB`],
+  ];
+  els.rhythmStats.innerHTML = items
+    .map(([label, value]) => `<div><span>${label}</span><strong>${esc(value)}</strong></div>`)
+    .join('');
+}
+
+function renderKey(result) {
+  const key = result.key;
+  els.keyName.textContent = key ? key.name : '无法判定';
+  els.keyConf.textContent = key
+    ? `置信度 ${(key.confidence * 100).toFixed(0)}% · 匹配度 ${key.score.toFixed(2)}`
+    : '';
+  els.keyBar.style.width = key ? `${Math.max(4, key.confidence * 100)}%` : '0%';
+  els.keyCandidates.innerHTML = key
+    ? key.candidates
+        .map((c) => `<li><span>${esc(c.name)}</span><b>${c.score.toFixed(3)}</b></li>`)
+        .join('')
+    : '<li><span class="muted">音频过短或能量过低，无法估计调性</span></li>';
+}
+
+function renderPitch(result) {
+  const p = result.pitch;
+  const range = p.range;
+  const items = [
+    ['中位基频', p.medianFrequency ? `${p.medianFrequency.toFixed(1)} Hz` : '—'],
+    ['音域', range.lowest && range.highest ? `${range.lowest.full} – ${range.highest.full}` : '—'],
+    ['跨度', range.lowest && range.highest ? `${range.semitones} 个半音` : '—'],
+    ['有声帧', `${(p.voicedRatio * 100).toFixed(0)}%`],
+  ];
+  els.pitchStats.innerHTML = items
+    .map(([label, value]) => `<div><span>${label}</span><strong>${esc(value)}</strong></div>`)
+    .join('');
+
+  const top = p.notes.slice(0, 8);
+  els.topNotes.innerHTML = top.length
+    ? top
+        .map(
+          (n) =>
+            `<div class="note-row"><span class="note-name">${esc(n.note)}</span>` +
+            `<div class="note-bar"><i style="width:${Math.max(2, n.ratio * 100)}%"></i></div>` +
+            `<span class="note-pct">${(n.ratio * 100).toFixed(0)}%</span></div>`,
+        )
+        .join('')
+    : '<p class="muted">未检测到稳定的音高。</p>';
+}
+
+function renderTimbre(result) {
+  const t = result.timbre;
+  const labels = t.labels || {};
+  els.timbreLabels.innerHTML = [labels.brightness, labels.noise, labels.harmonicity]
+    .filter(Boolean)
+    .map((label) => `<span class="chip">${esc(label)}</span>`)
+    .join('');
+
+  const rows = [
+    ['频谱质心', `${Math.round(t.centroid)} Hz`],
+    ['频谱滚降 (85%)', `${Math.round(t.rolloff)} Hz`],
+    ['频谱平坦度', t.flatness.toFixed(4)],
+    ['谐波能量比', `${(t.harmonicRatio * 100).toFixed(1)}%`],
+    ['奇偶谐波比', t.oddEvenRatio.toFixed(2)],
+    ['谐波数量', t.harmonicCount.toFixed(0)],
+  ];
+  els.timbreTable.innerHTML = rows.map(([label, value]) => `<tr><td>${label}</td><td>${value}</td></tr>`).join('');
+}
+
+function renderOverview(result, file, elapsed) {
+  const l = result.loudness;
+  const rows = [
+    ['时长', fmtDur(result.duration)],
+    ['采样率', `${result.sampleRate} Hz`],
+    ['分析帧数', String(result.frameCount)],
+    ['RMS', `${l.rmsDb.toFixed(1)} dBFS`],
+    ['峰值', `${l.peakDb.toFixed(1)} dBFS`],
+    ['动态范围', `${l.dynamicRangeDb.toFixed(1)} dB`],
+    ['分析耗时', `${elapsed.toFixed(0)} ms`],
+  ];
+  els.overview.innerHTML = rows
+    .map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`)
+    .join('');
+}
+
+function buildAiSummary(result, file) {
+  const p = result.pitch;
+  const t = result.timbre;
+  const me = result.melody;
+  const ha = result.harmony;
+  const rh = result.rhythm;
+  const dy = result.dynamics;
+  const em = result.emotion;
+  const r = p.range;
+  const num = (v, digits = 3) => (Number.isFinite(v) ? Number(v.toFixed(digits)) : null);
+
+  return {
+    file: file.name,
+    durationSec: num(result.duration, 1),
+    sampleRate: result.sampleRate,
+    key: result.key
+      ? {
+          name: result.key.name,
+          confidence: num(result.key.confidence),
+          candidates: result.key.candidates.map((c) => ({ name: c.name, score: num(c.score) })),
+        }
+      : null,
+    chroma: Object.fromEntries(NOTE_NAMES.map((n, i) => [n, num(result.chroma[i])])),
+    pitch: {
+      medianHz: num(p.medianFrequency, 1),
+      meanHz: num(p.meanFrequency, 1),
+      range: r.lowest && r.highest ? { low: r.lowest.full, high: r.highest.full, semitones: r.semitones } : null,
+      voicedRatio: num(p.voicedRatio),
+      topNotes: p.notes.slice(0, 8).map((n) => ({
+        note: n.note,
+        ratio: num(n.ratio),
+        seconds: num(n.duration, 1),
+      })),
+    },
+    timbre: {
+      centroidHz: Math.round(t.centroid),
+      rolloffHz: Math.round(t.rolloff),
+      flatness: num(t.flatness, 4),
+      harmonicRatio: num(t.harmonicRatio),
+      oddEvenRatio: num(t.oddEvenRatio, 2),
+      harmonicCount: Math.round(t.harmonicCount),
+      scores: {
+        brightness: t.scores && t.scores.brightness != null ? Math.round(t.scores.brightness) : null,
+        noise: t.scores && t.scores.noise != null ? Math.round(t.scores.noise) : null,
+        harmonicity: t.scores && t.scores.harmonicity != null ? Math.round(t.scores.harmonicity) : null,
+      },
+      labels: t.labels,
+    },
+    melody: {
+      noteCount: me.noteCount,
+      notesPerSecond: num(me.notesPerSecond, 2),
+      averageNoteDuration: num(me.averageNoteDuration, 2),
+      contour: {
+        direction: me.contour.direction,
+        changeSemitones: num(me.contour.changeSemitones, 1),
+      },
+      intervals: {
+        stepRatio: num(me.intervals.stepRatio),
+        leapRatio: num(me.intervals.leapRatio),
+        meanAbsSemitones: num(me.intervals.meanAbsSemitones, 2),
+      },
+      range: me.range,
+    },
+    harmony: {
+      progression: ha.progression.slice(0, 32),
+      topChords: ha.topChords.slice(0, 6).map((chord) => ({
+        symbol: chord.symbol,
+        roman: chord.roman,
+        ratio: num(chord.ratio),
+      })),
+      transitions: ha.transitions.slice(0, 6),
+      majorTriadRatio: num(ha.majorTriadRatio),
+      minorTriadRatio: num(ha.minorTriadRatio),
+      diatonicRatio: ha.chords.length ? num(ha.diatonicRatio) : null,
+      chromaticRatio: num(ha.chromaticRatio),
+      changeRatePerMinute: num(ha.changeRatePerMinute, 1),
+    },
+    rhythm: {
+      bpm: rh.bpm ? Math.round(rh.bpm) : null,
+      bpmConfidence: num(rh.bpmConfidence, 2),
+      tempoLabel: rh.tempoLabel,
+      onsetRate: num(rh.onsetRate, 2),
+      regularity: num(rh.regularity, 2),
+    },
+    dynamics: {
+      trendLabel: dy.trendLabel,
+      trendDb: num(dy.trendDb, 1),
+      variabilityDb: num(dy.variabilityDb, 1),
+    },
+    emotion: {
+      primary: em.primary,
+      dimensions: em.dimensions,
+      labels: em.labels,
+      summary: em.summary,
+    },
+    loudness: {
+      rmsDb: num(result.loudness.rmsDb, 1),
+      peakDb: num(result.loudness.peakDb, 1),
+      dynamicRangeDb: num(result.loudness.dynamicRangeDb, 1),
+    },
+    ...(state.alignment
+      ? {
+          lyrics: {
+            title: state.alignment.meta.ti || null,
+            artist: state.alignment.meta.ar || null,
+            lineCount: state.alignment.lineCount,
+            matchedLineRatio: num(state.alignment.noteLineRatio),
+            lines: state.alignment.lines.map((line) => ({
+              time: num(line.time, 2),
+              endTime: num(line.endTime, 2),
+              text: line.text,
+              melody: line.noteCount
+                ? {
+                    noteCount: line.noteCount,
+                    medianNote: line.medianNote,
+                    range: line.range,
+                    direction: line.contour.direction,
+                    noteSequence: line.noteSequence,
+                  }
+                : null,
+              chords: line.chords,
+              loudnessDb: num(line.loudnessDb, 1),
+            })),
+          },
+        }
+      : {}),
+  };
+}
+
+function renderJson(result, file) {
+  els.jsonOut.textContent = JSON.stringify(buildAiSummary(result, file), null, 2);
+}
+
+els.copyBtn.addEventListener('click', async () => {
+  const text = els.jsonOut.textContent;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('已复制 JSON，可直接粘贴给 AI');
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      toast('已复制 JSON，可直接粘贴给 AI');
+    } catch {
+      toast('复制失败，请手动选择文本');
+    }
+    ta.remove();
+  }
+});
+
+/* ---------------- Canvas 图表 ---------------- */
+
+function fitCanvas(canvas) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(1, canvas.clientWidth);
+  const h = Math.max(1, canvas.clientHeight);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function drawChroma(result) {
+  const { ctx, w, h } = fitCanvas(els.chromaChart);
+  const padTop = 6;
+  const padBottom = 20;
+  const innerH = h - padTop - padBottom;
+  const barW = w / 12;
+  const tonicPc = result.key ? NOTE_NAMES.indexOf(result.key.tonic) : -1;
+
+  ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+
+  for (let i = 0; i < 12; i++) {
+    const value = result.chroma[i];
+    const barH = Math.max(1, innerH * value);
+    const bw = Math.max(6, barW * 0.56);
+    const x = i * barW + (barW - bw) / 2;
+    const y = padTop + innerH - barH;
+
+    const grad = ctx.createLinearGradient(0, y, 0, y + barH);
+    if (i === tonicPc) {
+      grad.addColorStop(0, '#b3a8ff');
+      grad.addColorStop(1, 'rgba(139,124,255,0.22)');
+    } else {
+      grad.addColorStop(0, 'rgba(130,142,190,0.9)');
+      grad.addColorStop(1, 'rgba(130,142,190,0.16)');
+    }
+    ctx.fillStyle = grad;
+    roundRect(ctx, x, y, bw, barH, 3);
+    ctx.fill();
+
+    ctx.fillStyle = i === tonicPc ? '#cfc8ff' : COLORS.muted;
+    ctx.fillText(NOTE_NAMES[i], i * barW + barW / 2, h - 5);
+  }
+}
+
+function drawPitchChart() {
+  const result = state.result;
+  if (!result) return;
+
+  const { ctx, w, h } = fitCanvas(els.pitchChart);
+  const { timeline, range } = result.pitch;
+  const duration = Math.max(result.duration, 0.001);
+
+  if (!timeline.length || !range.lowest || !range.highest) {
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = '12px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('未检测到稳定音高', w / 2, h / 2);
+    return;
+  }
+
+  const padL = 34;
+  const padR = 10;
+  const padT = 10;
+  const padB = 18;
+  const minMidi = range.lowest.midi - 2;
+  const maxMidi = range.highest.midi + 2;
+  const xOf = (t) => padL + (t / duration) * (w - padL - padR);
+  const yOf = (m) => padT + (1 - (m - minMidi) / (maxMidi - minMidi)) * (h - padT - padB);
+
+  ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+
+  for (let m = Math.ceil(minMidi); m <= maxMidi; m++) {
+    if (m % 12 !== 0) continue;
+    const y = yOf(m);
+    ctx.strokeStyle = COLORS.grid;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText(`C${Math.floor(m / 12) - 1}`, padL - 5, y);
+  }
+
+  ctx.strokeStyle = COLORS.grid;
+  ctx.beginPath();
+  ctx.moveTo(padL, h - padB);
+  ctx.lineTo(w - padR, h - padB);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = COLORS.muted;
+  for (let i = 0; i <= 4; i++) {
+    const t = (duration * i) / 4;
+    ctx.fillText(fmtDur(t), xOf(t), h - padB + 4);
+  }
+
+  // 每句歌词的起始时间线
+  if (state.alignment) {
+    ctx.strokeStyle = 'rgba(79,209,197,0.16)';
+    for (const line of state.alignment.lines) {
+      const x = xOf(Math.min(line.time, duration));
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, h - padB);
+      ctx.stroke();
+    }
+  }
+
+  for (const point of timeline) {
+    if (!point.voiced) continue;
+    const alpha = 0.25 + 0.75 * point.clarity;
+    ctx.fillStyle = `rgba(139,124,255,${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(xOf(point.time), yOf(point.midi), 1.9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (!els.audio.paused || els.audio.currentTime > 0) {
+    const x = xOf(Math.min(els.audio.currentTime, duration));
+    ctx.strokeStyle = 'rgba(79,209,197,0.85)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, padT);
+    ctx.lineTo(x, h - padB);
+    ctx.stroke();
+  }
+}
+
+function drawRadar(result) {
+  const { ctx, w, h } = fitCanvas(els.radarChart);
+  const t = result.timbre;
+  const values = [
+    (t.scores && t.scores.brightness != null ? t.scores.brightness : 0) / 100,
+    (t.scores && t.scores.noise != null ? t.scores.noise : 0) / 100,
+    (t.scores && t.scores.harmonicity != null ? t.scores.harmonicity : 0) / 100,
+    Math.min(1, (t.harmonicCount || 0) / 20),
+  ];
+  const labels = ['亮度', '噪声感', '谐波性', '谐波量'];
+  const cx = w / 2;
+  const cy = h / 2 + 6;
+  const R = Math.max(30, Math.min(w, h) / 2 - 32);
+  const n = values.length;
+  const angleOf = (i) => -Math.PI / 2 + (i * 2 * Math.PI) / n;
+
+  for (let ring = 1; ring <= 4; ring++) {
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const r = (R * ring) / 4;
+      const x = cx + Math.cos(angleOf(i)) * r;
+      const y = cy + Math.sin(angleOf(i)) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = COLORS.grid;
+    ctx.stroke();
+  }
+
+  ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < n; i++) {
+    const x = cx + Math.cos(angleOf(i)) * R;
+    const y = cy + Math.sin(angleOf(i)) * R;
+    ctx.strokeStyle = COLORS.grid;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText(
+      labels[i],
+      cx + Math.cos(angleOf(i)) * (R + 17),
+      cy + Math.sin(angleOf(i)) * (R + 17),
+    );
+  }
+
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const r = Math.max(0.02, values[i]) * R;
+    const x = cx + Math.cos(angleOf(i)) * r;
+    const y = cy + Math.sin(angleOf(i)) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+
+  const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, R);
+  grad.addColorStop(0, 'rgba(79,209,197,0.32)');
+  grad.addColorStop(1, 'rgba(139,124,255,0.16)');
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(139,124,255,0.9)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  for (let i = 0; i < n; i++) {
+    const r = Math.max(0.02, values[i]) * R;
+    ctx.fillStyle = '#cfc8ff';
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(angleOf(i)) * r, cy + Math.sin(angleOf(i)) * r, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/* ---------------- 音频播放联动 ---------------- */
+
+els.audio.addEventListener('timeupdate', () => {
+  drawPitchChart();
+  updateActiveLyric();
+});
+els.audio.addEventListener('seeked', () => {
+  drawPitchChart();
+  updateActiveLyric();
+});
+els.audio.addEventListener('loadedmetadata', drawPitchChart);
+
+window.addEventListener('resize', () => {
+  clearTimeout(state.resizeTimer);
+  state.resizeTimer = setTimeout(() => {
+    if (!state.result) return;
+    drawChroma(state.result);
+    drawPitchChart();
+    drawRadar(state.result);
+  }, 120);
+});
+
+/* ---------------- 实时麦克风 ---------------- */
+
+let micRt = null;
+let micCtx = null;
+let micLastDom = 0;
+
+els.micBtn.addEventListener('click', async () => {
+  if (micRt) {
+    stopMic();
+    return;
+  }
+
+  els.micBtn.disabled = true;
+  els.micBtn.textContent = '连接中…';
+
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) throw new Error('当前浏览器不支持 Web Audio API');
+
+    micCtx = new AudioCtx();
+    micRt = new RealtimeAnalyzer({
+      audioContext: micCtx,
+      fps: 30,
+      onFrame: handleMicFrame,
+    });
+    await micRt.startMicrophone();
+
+    els.micBtn.textContent = '停止监听';
+    els.micBtn.classList.add('active');
+  } catch (err) {
+    console.error(err);
+    toast(`无法启动麦克风：${err && err.message ? err.message : err}`);
+    stopMic();
+  } finally {
+    els.micBtn.disabled = false;
+  }
+});
+
+function handleMicFrame(frame) {
+  drawMicSpectrum(frame.spectrum);
+
+  const now = performance.now();
+  if (now - micLastDom < 120) return;
+  micLastDom = now;
+
+  els.micNote.textContent =
+    frame.pitch && frame.pitch.voiced
+      ? `${frame.pitch.full} ${frame.pitch.cents >= 0 ? '+' : ''}${frame.pitch.cents}¢`
+      : '—';
+  els.micBright.textContent = `${Math.round(frame.timbre.scores.brightness)} / 100`;
+  els.micNoise.textContent = `${Math.round(frame.timbre.scores.noise)} / 100`;
+
+  const key = frame.key || (micRt && micRt.liveKey);
+  if (key) {
+    els.micKey.textContent = `${key.name} · ${Math.round(key.confidence * 100)}%`;
+  }
+}
+
+function drawMicSpectrum(spectrum) {
+  if (!spectrum || !micCtx) return;
+  const { ctx, w, h } = fitCanvas(els.micSpectrum);
+  const nyquist = micCtx.sampleRate / 2;
+  const binHz = nyquist / (spectrum.length - 1);
+  const bars = Math.min(80, Math.max(24, Math.floor(w / 6)));
+  const fMin = 40;
+  const fMax = Math.min(16000, nyquist);
+  const logMin = Math.log2(fMin);
+  const logMax = Math.log2(fMax);
+  const barW = w / bars;
+
+  ctx.fillStyle = 'rgba(79,209,197,0.75)';
+  for (let i = 0; i < bars; i++) {
+    const f0 = 2 ** (logMin + (i / bars) * (logMax - logMin));
+    const f1 = 2 ** (logMin + ((i + 1) / bars) * (logMax - logMin));
+    let b0 = Math.max(1, Math.floor(f0 / binHz));
+    let b1 = Math.min(spectrum.length - 1, Math.max(b0, Math.ceil(f1 / binHz)));
+
+    let value = 0;
+    for (let b = b0; b <= b1; b++) if (spectrum[b] > value) value = spectrum[b];
+
+    const barH = Math.max(1, value * (h - 4));
+    ctx.fillRect(i * barW + 1, h - barH, Math.max(1, barW - 2), barH);
+  }
+}
+
+function stopMic() {
+  if (micRt) {
+    try { micRt.stop(); } catch { /* 已停止 */ }
+    micRt = null;
+  }
+  if (micCtx) {
+    micCtx.close().catch(() => {});
+    micCtx = null;
+  }
+
+  els.micBtn.textContent = '开始监听';
+  els.micBtn.classList.remove('active');
+  els.micBtn.disabled = false;
+  els.micNote.textContent = '—';
+  els.micKey.textContent = '—';
+  els.micBright.textContent = '—';
+  els.micNoise.textContent = '—';
+
+  const canvas = els.micSpectrum;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+window.addEventListener('beforeunload', () => {
+  if (micRt) micRt.stop();
+});
+</script>
+</body>
+</html>

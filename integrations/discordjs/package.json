@@ -1,0 +1,14 @@
+{
+  "name": "music-hear-discord",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Discord.js 音乐分析适配器",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.3"
+  }
+}
