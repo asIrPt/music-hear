@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.1.1**
+> 当前版本：**0.1.2**
 
 `music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -30,9 +30,10 @@ music-hear/
 ├─ scripts/install.mjs      # 一键安装器
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.1.1）
+├─ VERSION                  # 仓库版本（0.1.2）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
+   ├─ deepseek-harness/     # DeepSeek Harness MCP 插件
    ├─ koishi/               # Koishi 插件
    ├─ yunzai/               # Yunzai / Miao-Yunzai 插件
    ├─ nonebot2/             # NoneBot2 插件
@@ -106,6 +107,42 @@ curl.exe http://127.0.0.1:8787/health
 
 镜像内置 ffmpeg 和 `silk-wasm`，MP3 / OGG / WAV / SILK 都可以直接分析。
 
+### DeepSeek Harness（dsh）插件
+
+`integrations/deepseek-harness` 是一个标准 MCP server，通过 dsh 官方的 `@deepseek-ai/dsh-mcp-client` 接入。安装：
+
+```powershell
+cd integrations/deepseek-harness
+npm install
+node setup.mjs --profile web
+```
+
+`setup.mjs` 会：
+
+- 自动安装与当前 dsh 版本匹配的 `@deepseek-ai/dsh-mcp-client`
+- 在 `~/.dsh/profiles/web/cordis.patch.yml` 追加 `mcp-music-hear` 配置
+- 输出 dsh 中可用的工具名
+
+可用工具：
+
+| 工具 | 作用 |
+|---|---|
+| `mcp__music__analyze_music` | 分析本地音频，参数 `file_path`、可选 `lrc_path` |
+| `mcp__music__music_analyzer_health` | 检查分析服务 |
+| `mcp__music__music_analyzer_start` | 在本机后台启动分析服务 |
+
+然后在 dsh 里直接说：
+
+> 用 `mcp__music__analyze_music` 分析 `D:/music/song.mp3`，顺便看看情感。
+
+如果分析服务未启动，先调用 `mcp__music__music_analyzer_start`，或运行 `docker compose up -d`。
+
+桌面版 dsh 的 profile 由 Electron 应用管理，CLI 不能直接安装插件。请先在 dsh 插件管理器中安装与 dsh 版本匹配的 `@deepseek-ai/dsh-mcp-client`，然后执行：
+
+```powershell
+node setup.mjs --profile desktop --no-client-install
+```
+
 ## 快速开始
 
 ### 1. 浏览器测试台
@@ -137,7 +174,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.1.1","ffmpeg":true}
+{"ok":true,"version":"0.1.2","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -178,7 +215,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.1.1","ffmpeg":true}
+{"ok":true,"version":"0.1.2","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -490,13 +527,14 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.1.1**，见根目录 `VERSION`。
+当前仓库版本 **0.1.2**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.1.1
-- `integrations/server/package.json`：0.1.1
-- Koishi / Discord / Telegram / WeChat 适配器：0.1.1
-- Mirai 插件描述：0.1.1
-- `manifest.json` / `AGENTS.md`：0.1.1
+- `package.json`（分析内核）：0.1.2
+- `integrations/server/package.json`：0.1.2
+- Koishi / Discord / Telegram / WeChat 适配器：0.1.2
+- Mirai 插件描述：0.1.2
+- `integrations/deepseek-harness`：0.1.2
+- `manifest.json` / `AGENTS.md`：0.1.2
 
 ## 已知限制
 

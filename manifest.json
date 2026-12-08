@@ -1,6 +1,6 @@
 {
   "name": "music-hear",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "repository": "https://github.com/asIrPt/music-hear",
   "license": "MIT",
   "service": {
@@ -157,6 +157,22 @@
       "commands": ["直接发语音（自动分析）", "听歌 <音频URL>"],
       "run": "npm start",
       "notes": "需要额外安装可用的 Wechaty puppet；微信 SILK 语音由服务端内置 silk-wasm 处理。"
+    }
+  ],
+  "harnesses": [
+    {
+      "id": "deepseek-harness",
+      "name": "DeepSeek Harness (dsh)",
+      "type": "mcp",
+      "source": "integrations/deepseek-harness",
+      "setup": "node integrations/deepseek-harness/setup.mjs --profile web",
+      "clientPackage": "@deepseek-ai/dsh-mcp-client",
+      "tools": [
+        "mcp__music__analyze_music",
+        "mcp__music__music_analyzer_health",
+        "mcp__music__music_analyzer_start"
+      ],
+      "notes": "dsh 只桥接 MCP Tools；桌面版 profile 由 Electron 应用管理，需要先在插件管理器中安装匹配版本的 dsh-mcp-client，再运行 setup.mjs --profile desktop --no-client-install。"
     }
   ]
 }

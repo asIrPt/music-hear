@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `music-hear` 的安装。
 
-当前版本：**0.1.1**
+当前版本：**0.1.2**
 
 ## 0. 先决条件
 
@@ -35,6 +35,32 @@
 | `telegram` | Telegram（grammY） | 独立应用 |
 | `feishu` | 飞书 / Lark | 独立应用 |
 | `wechat` | 微信（Wechaty） | 独立应用 |
+
+### DeepSeek Harness（dsh）
+
+如果用户要求的是 DeepSeek Harness 插件，不要走 `scripts/install.mjs`，改用：
+
+```bash
+cd integrations/deepseek-harness
+npm install
+node setup.mjs --profile web
+```
+
+`setup.mjs` 会安装与当前 dsh 版本匹配的 `@deepseek-ai/dsh-mcp-client`，并把 `mcp-music-hear` 条目追加到 profile 的 `cordis.patch.yml`。
+
+dsh 只桥接 MCP 的 Tools 能力，暴露的工具名是：
+
+- `mcp__music__analyze_music`（参数：`file_path`，可选 `lrc_path`）
+- `mcp__music__music_analyzer_health`
+- `mcp__music__music_analyzer_start`（参数：可选 `port`）
+
+如果分析服务不可用，先调用 `mcp__music__music_analyzer_start`，再调用 `analyze_music`。
+
+桌面版 profile 由 Electron 应用管理，不能直接用 `dsh plugin` 安装。让用户在 dsh 插件管理器中安装匹配版本的 `@deepseek-ai/dsh-mcp-client`，然后执行：
+
+```bash
+node setup.mjs --profile desktop --no-client-install
+```
 
 如果用户没有说明，先问：
 
@@ -71,7 +97,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.1.1","ffmpeg":true}
+{"ok":true,"version":"0.1.2","ffmpeg":true}
 ```
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
@@ -157,7 +183,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/music_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -181,4 +207,4 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.1.1`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.1.2`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。

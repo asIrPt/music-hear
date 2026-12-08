@@ -1,0 +1,206 @@
+/**
+ * DeepSeek Harness (dsh) MCP server for music-hear.
+ *
+ * 通过 @deepseek-ai/dsh-mcp-client 以 stdio 方式接入 dsh。
+ * 工具：
+ *   analyze_music          分析本地音频文件（可带 LRC）
+ *   music_analyzer_health  检查分析服务
+ *   music_analyzer_start   在本机启动分析服务
+ *
+ * 注意：stdout 是 MCP 协议通道，日志只能写 stderr。
+ */
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, '..', '..');
+const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
+const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
+const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
+const VERSION = '0.1.2';
+
+function healthUrl(endpoint) {
+  const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
+  return value.endsWith('/analyze')
+    ? `${value.slice(0, -'/analyze'.length)}/health`
+    : `${value}/health`;
+}
+
+function textResult(text) {
+  return { content: [{ type: 'text', text }] };
+}
+
+function errorResult(text) {
+  return { content: [{ type: 'text', text }], isError: true };
+}
+
+async function fetchHealth(endpoint, timeoutMs = 2500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(healthUrl(endpoint), { signal: controller.signal });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function analyzeFile(filePath, lrcPath, endpoint) {
+  const absolute = path.resolve(filePath);
+  const stat = await fs.stat(absolute).catch(() => null);
+  if (!stat || !stat.isFile()) throw new Error(`音频文件不存在：${absolute}`);
+  if (stat.size > MAX_FILE_BYTES) {
+    throw new Error(`音频文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）：${absolute}`);
+  }
+
+  const buffer = await fs.readFile(absolute);
+  let lrc = '';
+  if (lrcPath) {
+    const absoluteLrc = path.resolve(lrcPath);
+    lrc = await fs.readFile(absoluteLrc, 'utf8').catch(() => {
+      throw new Error(`LRC 文件不存在：${absoluteLrc}`);
+    });
+  }
+
+  const url = endpoint || DEFAULT_ENDPOINT;
+  const health = await fetchHealth(url);
+  if (!health) {
+    throw new Error(
+      `分析服务不可用：${url}。请先调用 music_analyzer_start，或运行 docker compose up -d / node integrations/server/server.mjs`,
+    );
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 180000);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        audioBase64: buffer.toString('base64'),
+        filename: path.basename(absolute),
+        lrc,
+      }),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || '分析服务返回异常');
+    return data;
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error('分析超时（180 秒）');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function startServer(port) {
+  const endpoint = `http://127.0.0.1:${port || 8787}/analyze`;
+  const existing = await fetchHealth(endpoint);
+  if (existing) return { started: false, health: existing, endpoint };
+
+  try {
+    await fs.access(path.join(SERVER_DIR, 'node_modules', 'silk-wasm'));
+  } catch {
+    throw new Error('分析服务依赖未安装：请先运行 cd integrations/server && npm install');
+  }
+
+  const logDir = path.join(REPO_ROOT, '.music-hear');
+  await fs.mkdir(logDir, { recursive: true });
+  const logPath = path.join(logDir, 'server.log');
+  const logFd = await fs.open(logPath, 'a');
+
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: SERVER_DIR,
+    env: { ...process.env, HOST: '127.0.0.1', PORT: String(port || 8787) },
+    detached: true,
+    stdio: ['ignore', logFd.fd, logFd.fd],
+  });
+  child.unref();
+  await logFd.close();
+  await fs.writeFile(path.join(logDir, 'server.pid'), String(child.pid), 'utf8');
+
+  for (let i = 0; i < 30; i++) {
+    await delay(500);
+    const health = await fetchHealth(endpoint);
+    if (health) return { started: true, health, endpoint };
+  }
+  throw new Error(`分析服务启动超时，查看日志：${logPath}`);
+}
+
+const server = new McpServer({ name: 'music-hear', version: VERSION });
+
+server.registerTool(
+  'music_analyzer_health',
+  {
+    title: '音乐分析服务状态',
+    description: '检查本机 music-hear 分析服务是否可用，返回版本与 ffmpeg 状态。',
+    inputSchema: {
+      endpoint: z.string().optional().describe('分析服务地址，默认读取 MUSIC_ANALYZER_URL'),
+    },
+  },
+  async ({ endpoint }) => {
+    const url = endpoint || DEFAULT_ENDPOINT;
+    const health = await fetchHealth(url);
+    if (!health) return errorResult(`分析服务不可用：${healthUrl(url)}`);
+    return textResult(JSON.stringify(health, null, 2));
+  },
+);
+
+server.registerTool(
+  'music_analyzer_start',
+  {
+    title: '启动音乐分析服务',
+    description:
+      '在本机后台启动 music-hear 分析服务（需要已安装 integrations/server 的依赖）。返回启动后的健康状态。',
+    inputSchema: {
+      port: z.number().int().min(1).max(65535).optional().describe('端口，默认 8787'),
+    },
+  },
+  async ({ port }) => {
+    try {
+      const result = await startServer(port);
+      return textResult(JSON.stringify(result, null, 2));
+    } catch (err) {
+      return errorResult(err && err.message ? err.message : String(err));
+    }
+  },
+);
+
+server.registerTool(
+  'analyze_music',
+  {
+    title: '分析音乐',
+    description:
+      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。支持 WAV、SILK、MP3、OGG 等。',
+    inputSchema: {
+      file_path: z.string().describe('音频文件的绝对路径，例如 D:/music/song.mp3'),
+      lrc_path: z.string().optional().describe('可选，LRC 歌词文件的绝对路径'),
+      endpoint: z.string().optional().describe('可选，分析服务地址'),
+    },
+  },
+  async ({ file_path, lrc_path, endpoint }) => {
+    try {
+      const data = await analyzeFile(file_path, lrc_path, endpoint);
+      return textResult(`${data.text}\n\n${JSON.stringify(data.result, null, 2)}`);
+    } catch (err) {
+      return errorResult(err && err.message ? err.message : String(err));
+    }
+  },
+);
+
+const transport = new StdioServerTransport();
+await server.connect(transport);
+console.error(`music-hear MCP server ready (v${VERSION})`);

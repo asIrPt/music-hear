@@ -24,7 +24,7 @@ import { analyzeBuffer, buildSummary, hasFfmpeg } from './analyze-core.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 
