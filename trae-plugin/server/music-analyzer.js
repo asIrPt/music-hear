@@ -654,11 +654,16 @@ function pearson(x, y) {
  * 由 12 维色度向量估计调性。
  * @param {ArrayLike<number>} chroma 长度 12，顺序为 C, C#, D, ...
  * @returns {{tonic:string, mode:'major'|'minor', name:string, score:number, confidence:number, candidates:Array}|null}
- *   score 为最佳候选的相关系数；confidence 为最佳与次佳的差距启发式（0~1）。
+ *   score 为最佳候选的相关系数；confidence 综合拟合度、与次佳的差距和主音突出程度（0~1）。
  */
 export function estimateKey(chroma) {
   let total = 0;
-  for (let i = 0; i < 12; i++) total += chroma[i] || 0;
+  let maxChroma = 0;
+  for (let i = 0; i < 12; i++) {
+    const value = chroma[i] || 0;
+    total += value;
+    if (value > maxChroma) maxChroma = value;
+  }
   if (!(total > 0)) return null;
 
   const rotated = new Float64Array(12);
@@ -672,7 +677,12 @@ export function estimateKey(chroma) {
 
   const best = candidates[0];
   const second = candidates[1];
-  const confidence = clamp01((best.score - second.score) * 3);
+  // 只看与次佳的差距会让关系大小调（如 D 小调 / F 大调）的置信度接近 0；
+  // 这里同时考虑最佳轮廓的拟合度与主音在色度中的突出程度。
+  const fit = clamp01(best.score);
+  const margin = clamp01((best.score - second.score) / 0.2);
+  const tonicSalience = maxChroma > 0 ? clamp01((chroma[best.tonic] || 0) / maxChroma) : 0;
+  const confidence = clamp01(0.5 * fit + 0.3 * margin + 0.2 * tonicSalience);
 
   const format = (c) => ({
     tonic: NOTE_NAMES[c.tonic],

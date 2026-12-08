@@ -22,12 +22,16 @@ Arguments:
 
 - `file_path` (required): absolute path to the audio file.
 - `lrc_path` (optional): absolute path to an LRC lyric file.
-- `asr` (optional, default `true`): when no LRC is provided, call the local ASR service to recognize lyrics.
+- `asr` (optional, default `true`): when no LRC is provided, use online lyrics lookup first, then the local ASR service.
 - `asr_url` (optional): ASR service endpoint, default `http://127.0.0.1:8790/transcribe`.
+- `title` / `artist` (optional): song metadata for lyrics lookup; if omitted, they are parsed from the filename.
+- `detail` (optional, default `compact`): `compact` returns only the summary, global features and lyric timeline (token-efficient); `full` returns every field.
 
 Supported formats: WAV and SILK work without ffmpeg; MP3 / OGG / FLAC / M4A / AMR need ffmpeg installed on the machine.
 
-If the local ASR service is not running, analysis still succeeds but `lyrics` is empty and `asr.error` explains why. ASR text may contain errors, especially on singing.
+Without an LRC, the server first searches LRCLIB by title/artist. If found, the lyrics are exact and already timed; otherwise it falls back to local ASR. Only the title and artist are sent online, never the audio. Set `LYRICS_LOOKUP=0` to disable.
+
+If the local ASR service is not running, analysis still succeeds but `lyrics` is empty and `asr.error` explains why. ASR text may contain errors, especially on singing; low-confidence lines end with `（?）`.
 
 ### `music_analyzer_health`
 
@@ -52,6 +56,7 @@ Returns version, ffmpeg availability and Node version. Call this first if analys
 - Do not claim to hear audio that was not analyzed.
 - If `ffmpeg` is false, only WAV/SILK are available; ask the user to install ffmpeg or convert the file.
 - If `asr.error` is present, tell the user the ASR service is unavailable and present the music analysis without lyrics.
-- ASR lyrics are approximate; do not present them as exact lyrics.
+- ASR lyrics are approximate; do not present them as exact lyrics. Lines ending with `（?）` are low-confidence and should be flagged for proofreading.
+- If `lyrics.source` is `lrclib`, the lyrics come from an online lyrics library and are exact; timing is still estimated by alignment.
 - Emotional labels are heuristic and should be presented as such.
 - Do not send the user’s audio anywhere; analysis is local.

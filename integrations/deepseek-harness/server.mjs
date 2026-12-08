@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.1.2';
+const VERSION = '0.3.0';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -53,7 +53,7 @@ async function fetchHealth(endpoint, timeoutMs = 2500) {
   }
 }
 
-async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl) {
+async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact') {
   const absolute = path.resolve(filePath);
   const stat = await fs.stat(absolute).catch(() => null);
   if (!stat || !stat.isFile()) throw new Error(`音频文件不存在：${absolute}`);
@@ -91,6 +91,9 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl) {
         lrc,
         asr: asr !== false,
         asrUrl,
+        title,
+        artist,
+        detail,
       }),
     });
     const data = await response.json();
@@ -186,19 +189,25 @@ server.registerTool(
   {
     title: '分析音乐',
     description:
-      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时可调用本地 ASR 自动识别歌词并对齐。支持 WAV、SILK、MP3、OGG 等。',
+      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先尝试在线歌词库，找不到再用本地 ASR 识别歌词并对齐。低置信度歌词句末会标（?）。支持 WAV、SILK、MP3、OGG 等。',
     inputSchema: {
       file_path: z.string().describe('音频文件的绝对路径，例如 D:/music/song.mp3'),
       lrc_path: z.string().optional().describe('可选，LRC 歌词文件的绝对路径'),
       endpoint: z.string().optional().describe('可选，分析服务地址'),
       asr: z.boolean().optional().describe('没有 LRC 时是否调用 ASR 识别歌词，默认 true'),
       asr_url: z.string().optional().describe('可选，ASR 服务地址，默认 http://127.0.0.1:8790/transcribe'),
+      title: z.string().optional().describe('可选，歌名；用于在线歌词库匹配，不填则从文件名解析'),
+      artist: z.string().optional().describe('可选，歌手；用于在线歌词库匹配，不填则从文件名解析'),
+      detail: z
+        .enum(['compact', 'full'])
+        .optional()
+        .describe('返回详细程度：compact（默认，省 token）或 full'),
     },
   },
-  async ({ file_path, lrc_path, endpoint, asr, asr_url }) => {
+  async ({ file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail }) => {
     try {
-      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url);
-      return textResult(`${data.text}\n\n${JSON.stringify(data.result, null, 2)}`);
+      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail);
+      return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));
     }

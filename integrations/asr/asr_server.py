@@ -1,6 +1,17 @@
+"""本地 ASR 服务：Vosk 轻量后端 + faster-whisper（可选 Demucs 人声分离）后端。
+
+HTTP 接口保持稳定：
+  GET  /health
+  POST /transcribe   {"audioBase64": "...", "filename": "song.mp3"}
+
+后端通过环境变量 ASR_BACKEND 选择：
+  vosk     默认，轻量离线
+  whisper  faster-whisper，可用 Demucs 先分离人声
+"""
 import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -8,36 +19,70 @@ import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from vosk import KaldiRecognizer, Model, SetLogLevel
-
-SetLogLevel(-1)
-
-
-def default_model_path() -> str:
-    # 使用 ASCII 路径，避免 Vosk 在中文路径下无法加载模型
-    return os.path.expanduser("~/.cache/music-hear/asr/vosk-model-small-cn-0.22")
-
-
-MODEL_PATH = os.environ.get("VOSK_MODEL_PATH") or default_model_path()
 FFMPEG = os.environ.get("FFMPEG_PATH") or "ffmpeg"
 HOST = os.environ.get("ASR_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ASR_PORT", "8790"))
 MAX_AUDIO = 40 * 1024 * 1024
 
-MODEL = None
+BACKEND = (os.environ.get("ASR_BACKEND") or "vosk").strip().lower()
+if BACKEND in ("faster-whisper", "faster_whisper", "whisperx"):
+    BACKEND = "whisper"
+
+
+def default_vosk_model_path() -> str:
+    # 使用 ASCII 路径，避免 Vosk 在中文路径下无法加载模型
+    return os.path.expanduser("~/.cache/music-hear/asr/vosk-model-small-cn-0.22")
+
+
+VOSK_MODEL_PATH = os.environ.get("VOSK_MODEL_PATH") or default_vosk_model_path()
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL") or "large-v3-turbo"
+WHISPER_DEVICE = os.environ.get("WHISPER_DEVICE") or "auto"
+WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE_TYPE") or ""
+WHISPER_LANGUAGE = (os.environ.get("WHISPER_LANGUAGE") or "auto").strip().lower()
+WHISPER_LANGUAGE_ARG = None if WHISPER_LANGUAGE in ("auto", "detect", "none", "") else WHISPER_LANGUAGE
+WHISPER_PROMPT = os.environ.get("WHISPER_PROMPT") or "Transcribe the lyrics of this song."
+WHISPER_CONDITION = (os.environ.get("WHISPER_CONDITION") or "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+DEMUCS_MODEL = os.environ.get("DEMUCS_MODEL") or "htdemucs"
+DEMUCS_ENABLED = os.environ.get("DEMUCS", "1").strip().lower() not in ("0", "false", "no", "off")
+
+VOSK_MODEL = None
+WHISPER_MODEL_INSTANCE = None
+WHISPER_DEVICE_RESOLVED = None
 MODEL_LOCK = threading.Lock()
+TRANSCRIBE_LOCK = threading.Lock()
+LOAD_ERROR = None
 
 
-def get_model():
-    global MODEL
-    with MODEL_LOCK:
-        if MODEL is None:
-            if not os.path.isdir(MODEL_PATH):
-                raise RuntimeError(
-                    f"Vosk 模型不存在：{MODEL_PATH}。请先运行 node integrations/asr/setup.mjs"
-                )
-            MODEL = Model(MODEL_PATH)
-        return MODEL
+# ---------------------------------------------------------------------------
+# 通用工具
+# ---------------------------------------------------------------------------
+
+def run_ffmpeg_to_wav(input_path: str, output_path: str, sample_rate: int = 16000, channels: int = 1) -> None:
+    proc = subprocess.run(
+        [
+            FFMPEG,
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            input_path,
+            "-ac",
+            str(channels),
+            "-ar",
+            str(sample_rate),
+            output_path,
+        ],
+        capture_output=True,
+        timeout=600,
+    )
+    if proc.returncode != 0 or not os.path.isfile(output_path):
+        message = proc.stderr.decode("utf-8", "ignore")[:500]
+        raise RuntimeError(message or "ffmpeg 解码失败")
 
 
 def join_words(words):
@@ -87,8 +132,29 @@ def make_segment(words):
     }
 
 
-def transcribe_file(path):
-    model = get_model()
+# ---------------------------------------------------------------------------
+# Vosk 后端
+# ---------------------------------------------------------------------------
+
+def get_vosk_model():
+    global VOSK_MODEL
+    with MODEL_LOCK:
+        if VOSK_MODEL is None:
+            from vosk import Model, SetLogLevel
+
+            SetLogLevel(-1)
+            if not os.path.isdir(VOSK_MODEL_PATH):
+                raise RuntimeError(
+                    f"Vosk 模型不存在：{VOSK_MODEL_PATH}。请先运行 node integrations/asr/setup.mjs"
+                )
+            VOSK_MODEL = Model(VOSK_MODEL_PATH)
+        return VOSK_MODEL
+
+
+def transcribe_vosk_file(path):
+    from vosk import KaldiRecognizer
+
+    model = get_vosk_model()
     recognizer = KaldiRecognizer(model, 16000)
     recognizer.SetWords(True)
 
@@ -135,12 +201,213 @@ def transcribe_file(path):
     duration = segments[-1]["end"] if segments else 0
     return {
         "backend": "vosk",
-        "model": os.path.basename(MODEL_PATH),
+        "model": os.path.basename(VOSK_MODEL_PATH),
         "language": "zh",
         "duration": round(duration, 3),
         "text": text,
         "segments": segments,
     }
+
+
+# ---------------------------------------------------------------------------
+# faster-whisper 后端
+# ---------------------------------------------------------------------------
+
+def resolve_whisper_device() -> str:
+    if WHISPER_DEVICE and WHISPER_DEVICE != "auto":
+        return WHISPER_DEVICE
+    try:
+        import torch
+
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    except Exception:
+        return "cpu"
+
+
+def prepare_cuda_dll_paths():
+    """把 PyTorch 自带的 cuBLAS / cuDNN 加入 DLL 搜索路径，供 ctranslate2 使用。"""
+    if os.name != "nt":
+        return
+    try:
+        import torch
+    except Exception:
+        return
+    lib = os.path.join(os.path.dirname(torch.__file__), "lib")
+    if not os.path.isdir(lib):
+        return
+    os.environ["PATH"] = lib + os.pathsep + os.environ.get("PATH", "")
+    try:
+        os.add_dll_directory(lib)
+    except Exception:
+        pass
+
+
+def get_whisper_model():
+    global WHISPER_MODEL_INSTANCE, WHISPER_DEVICE_RESOLVED
+    with MODEL_LOCK:
+        if WHISPER_MODEL_INSTANCE is None:
+            prepare_cuda_dll_paths()
+            from faster_whisper import WhisperModel
+
+            device = resolve_whisper_device()
+            compute = WHISPER_COMPUTE or ("float16" if device == "cuda" else "int8")
+            try:
+                WHISPER_MODEL_INSTANCE = WhisperModel(WHISPER_MODEL, device=device, compute_type=compute)
+                WHISPER_DEVICE_RESOLVED = device
+            except Exception as exc:
+                if device == "cuda":
+                    print(f"[asr] CUDA 初始化失败，回退 CPU：{exc}", file=sys.stderr)
+                    WHISPER_MODEL_INSTANCE = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+                    WHISPER_DEVICE_RESOLVED = "cpu"
+                else:
+                    raise
+        return WHISPER_MODEL_INSTANCE
+
+
+def separate_vocals(input_wav: str, work_dir: str):
+    """用 Demucs 分离人声；失败返回 None，让调用方回退到原音频。"""
+    out_dir = os.path.join(work_dir, "demucs")
+    os.makedirs(out_dir, exist_ok=True)
+    device = resolve_whisper_device()
+    command = [
+        sys.executable,
+        "-m",
+        "demucs.separate",
+        "--two-stems=vocals",
+        "-n",
+        DEMUCS_MODEL,
+        "-o",
+        out_dir,
+        "--device",
+        device,
+        input_wav,
+    ]
+    print(f"[asr] demucs: {' '.join(command)}", file=sys.stderr)
+    proc = subprocess.run(command, capture_output=True, timeout=1800)
+    if proc.returncode != 0:
+        message = proc.stderr.decode("utf-8", "ignore")[-800:]
+        raise RuntimeError(message or f"demucs 退出码 {proc.returncode}")
+
+    track = os.path.splitext(os.path.basename(input_wav))[0]
+    expected = os.path.join(out_dir, DEMUCS_MODEL, track, "vocals.wav")
+    if os.path.isfile(expected):
+        return expected
+    for root, _dirs, files in os.walk(out_dir):
+        if "vocals.wav" in files:
+            return os.path.join(root, "vocals.wav")
+    return None
+
+
+def transcribe_whisper_file(path, work_dir):
+    model = get_whisper_model()
+    input_wav = os.path.join(work_dir, "input16k.wav")
+    run_ffmpeg_to_wav(path, input_wav)
+
+    vocal_path = None
+    if DEMUCS_ENABLED:
+        try:
+            # Demucs 按 44.1kHz 立体声训练，转成它期望的格式效果更稳
+            demucs_input = os.path.join(work_dir, "input44k.wav")
+            run_ffmpeg_to_wav(path, demucs_input, 44100, 2)
+            vocal_path = separate_vocals(demucs_input, work_dir)
+        except Exception as exc:
+            print(f"[asr] 人声分离失败，改用原音频：{exc}", file=sys.stderr)
+
+    audio_path = vocal_path or input_wav
+    segments_iter, info = model.transcribe(
+        audio_path,
+        language=WHISPER_LANGUAGE_ARG,
+        word_timestamps=True,
+        # 有干净人声时才用 VAD；没有分离成功时，VAD 容易把歌声当噪声整段丢掉
+        vad_filter=bool(vocal_path),
+        # 唱歌有长音和弱起，放宽阈值并缩短静音判断，避免整句被跳过
+        vad_parameters={
+            "threshold": 0.3,
+            "min_speech_duration_ms": 100,
+            "min_silence_duration_ms": 200,
+            "speech_pad_ms": 200,
+        },
+        beam_size=5,
+        condition_on_previous_text=WHISPER_CONDITION,
+        initial_prompt=WHISPER_PROMPT or None,
+    )
+
+    segments = []
+    for seg in segments_iter:
+        text = (seg.text or "").strip()
+        if not text:
+            continue
+        words = []
+        for word in seg.words or []:
+            words.append(
+                {
+                    "word": word.word.strip(),
+                    "start": round(float(word.start), 3),
+                    "end": round(float(word.end), 3),
+                    "confidence": round(float(word.probability), 3),
+                }
+            )
+        confidence = round(sum(w["confidence"] for w in words) / len(words), 3) if words else 0
+        segments.append(
+            {
+                "start": round(float(seg.start), 3),
+                "end": round(float(seg.end), 3),
+                "text": text,
+                "confidence": confidence,
+                "words": words,
+            }
+        )
+
+    segments.sort(key=lambda item: item["start"])
+    text = "".join(segment["text"] for segment in segments)
+    duration = segments[-1]["end"] if segments else 0
+    detected_language = getattr(info, "language", None)
+    return {
+        "backend": "faster-whisper",
+        "model": WHISPER_MODEL,
+        "device": WHISPER_DEVICE_RESOLVED or resolve_whisper_device(),
+        "demucs": bool(vocal_path),
+        "language": detected_language or WHISPER_LANGUAGE,
+        "languageAuto": WHISPER_LANGUAGE_ARG is None,
+        "duration": round(duration, 3),
+        "text": text,
+        "segments": segments,
+    }
+
+
+# ---------------------------------------------------------------------------
+# HTTP 服务
+# ---------------------------------------------------------------------------
+
+def health_payload():
+    if BACKEND == "whisper":
+        return {
+            "ok": True,
+            "backend": "faster-whisper",
+            "model": WHISPER_MODEL,
+            "device": WHISPER_DEVICE_RESOLVED or resolve_whisper_device(),
+            "demucs": DEMUCS_ENABLED,
+            "demucsModel": DEMUCS_MODEL if DEMUCS_ENABLED else None,
+            "language": WHISPER_LANGUAGE,
+            "languageAuto": WHISPER_LANGUAGE_ARG is None,
+            "conditionOnPreviousText": WHISPER_CONDITION,
+            "loaded": WHISPER_MODEL_INSTANCE is not None,
+            "error": LOAD_ERROR,
+        }
+    return {
+        "ok": True,
+        "backend": "vosk",
+        "model": os.path.basename(VOSK_MODEL_PATH),
+        "modelPath": VOSK_MODEL_PATH,
+        "loaded": VOSK_MODEL is not None,
+        "error": LOAD_ERROR,
+    }
+
+
+def transcribe_file(path, work_dir):
+    if BACKEND == "whisper":
+        return transcribe_whisper_file(path, work_dir)
+    return transcribe_vosk_file(path)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -164,22 +431,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.split("?")[0] != "/health":
             self._send(404, {"ok": False, "error": "Not found"})
             return
-        self._send(
-            200,
-            {
-                "ok": True,
-                "backend": "vosk",
-                "model": os.path.basename(MODEL_PATH),
-                "modelPath": MODEL_PATH,
-                "loaded": MODEL is not None,
-            },
-        )
+        self._send(200, health_payload())
 
     def do_POST(self):
         if self.path.split("?")[0] != "/transcribe":
             self._send(404, {"ok": False, "error": "Not found"})
             return
 
+        work_dir = None
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > MAX_AUDIO * 2:
@@ -200,36 +459,48 @@ class Handler(BaseHTTPRequestHandler):
             input_path = os.path.join(work_dir, f"{uuid.uuid4().hex}{ext}")
             with open(input_path, "wb") as handle:
                 handle.write(audio)
-            try:
-                result = transcribe_file(input_path)
-            finally:
-                try:
-                    os.remove(input_path)
-                except OSError:
-                    pass
-                try:
-                    os.rmdir(work_dir)
-                except OSError:
-                    pass
+
+            # 单 worker，避免并发占满显存
+            with TRANSCRIBE_LOCK:
+                result = transcribe_file(input_path, work_dir)
 
             self._send(200, {"ok": True, **result})
         except Exception as exc:
             self._send(500, {"ok": False, "error": str(exc)})
+        finally:
+            if work_dir:
+                shutil.rmtree(work_dir, ignore_errors=True)
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[asr] " + (fmt % args) + "\n")
 
 
-def main():
+def preload_model():
+    global LOAD_ERROR
     try:
-        get_model()
+        if BACKEND == "whisper":
+            get_whisper_model()
+        else:
+            get_vosk_model()
+        print("[asr] 模型加载完成", file=sys.stderr)
     except Exception as exc:
+        LOAD_ERROR = str(exc)
         print(f"[asr] 模型加载失败：{exc}", file=sys.stderr)
-        sys.exit(1)
+
+
+def main():
+    threading.Thread(target=preload_model, daemon=True).start()
 
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"[asr] Vosk ASR server on http://{HOST}:{PORT}", file=sys.stderr)
-    print(f"[asr] model: {MODEL_PATH}", file=sys.stderr)
+    if BACKEND == "whisper":
+        print(f"[asr] faster-whisper ASR server on http://{HOST}:{PORT}", file=sys.stderr)
+        print(
+            f"[asr] model: {WHISPER_MODEL} device: {WHISPER_DEVICE} demucs: {DEMUCS_ENABLED}",
+            file=sys.stderr,
+        )
+    else:
+        print(f"[asr] Vosk ASR server on http://{HOST}:{PORT}", file=sys.stderr)
+        print(f"[asr] model: {VOSK_MODEL_PATH}", file=sys.stderr)
     server.serve_forever()
 
 

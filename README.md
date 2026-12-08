@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.1.2**
+> 当前版本：**0.3.0**
 
 `music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -31,7 +31,7 @@ music-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.1.2）
+├─ VERSION                  # 仓库版本（0.3.0）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -112,17 +112,41 @@ curl.exe http://127.0.0.1:8787/health
 ### 本地 ASR + 歌词对齐
 
 ```powershell
+# 轻量：Vosk（约 42MB 模型）
 node integrations/asr/setup.mjs --start
+
+# 更好效果：faster-whisper large-v3-turbo + Demucs 人声分离
+node integrations/asr/setup.mjs --backend whisper --start --restart
 ```
 
-安装器会创建 Python venv、安装 Vosk、下载中文小模型（约 42MB，放在 `~/.cache/music-hear/asr/`），然后在 `http://127.0.0.1:8790` 启动 ASR 服务。
+安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）和 Demucs 模型；显存不足或 CUDA 不可用时自动回退 CPU。
 
-- `GET /health`：检查模型与服务
+- `GET /health`：检查后端、模型、设备与加载状态
 - `POST /transcribe`：音频 Base64 → 带时间戳的识别段落
 
-分析服务默认读取 `ASR_URL=http://127.0.0.1:8790/transcribe`。所有 bot 和 MCP 插件默认发送 `asr: true`：没有 LRC 时自动识别歌词，并按句对齐旋律、和弦和响度。
+常用环境变量：
 
-> Vosk 是轻量离线语音模型，对唱歌的识别误差较大，结果只适合做参考或生成初稿；需要更高准确率可以替换成 Whisper / FunASR。
+| 变量 | 说明 |
+|---|---|
+| `ASR_BACKEND` | `vosk`（默认）或 `whisper` |
+| `WHISPER_MODEL` | 默认 `large-v3-turbo` |
+| `WHISPER_DEVICE` | `auto` / `cuda` / `cpu` |
+| `WHISPER_LANGUAGE` | 默认 `auto`（自动检测），也可指定 `zh` / `en` / `ja` 等 |
+| `WHISPER_PROMPT` | 歌词转写提示词；默认按歌词场景提示 |
+| `WHISPER_CONDITION` | `0` 关闭上下文条件，默认开启 |
+| `DEMUCS` | `0` 关闭人声分离，默认开启 |
+| `HF_ENDPOINT` | 默认 `https://hf-mirror.com` |
+| `LYRICS_LOOKUP` | `0` 关闭在线歌词库，默认开启 |
+| `LYRICS_LOOKUP_TIMEOUT_MS` | 歌词库请求超时，默认 `6000` |
+| `ASR_LOW_CONFIDENCE` | 低置信度阈值，默认 `0.85`（0–1） |
+
+没有 LRC 时，分析服务会先按「歌手 - 歌名」查找 LRCLIB 在线歌词库；命中就直接使用带时间轴的准确歌词，找不到或超时才回退到本地 ASR。只需要歌名和歌手，不会上传音频。文件名本身也是来源，例如 `周杰伦 - 晴天.mp3`。
+
+分析服务默认读取 `ASR_URL=http://127.0.0.1:8790/transcribe`。所有 bot 和 MCP 插件默认发送 `asr: true`：没有 LRC 时先查歌词库，再自动识别歌词，并按句对齐旋律、和弦和响度。
+
+ASR 结果低于阈值的句子会在末尾标 `（?）`，摘要里会显示“疑似听错：N 句”；结构化结果中每行还带有 `confidence` 和 `lowConfidence` 字段，方便人工校对或前端高亮。
+
+> Vosk 轻量但对唱歌误差较大；Whisper + Demucs 明显更好，但仍建议人工校对。已有 LRC 时应直接传入 LRC，比任何 ASR 都准。
 
 ### DeepSeek Harness（dsh）插件
 
@@ -152,7 +176,7 @@ node setup.mjs
 - `mcp__music-hear__music_analyzer_health`
 - `mcp__music-hear__music_analyzer_start`
 
-`analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`。没有 LRC 时会自动调用 ASR 生成歌词并对齐。
+`analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`。没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。`detail` 默认 `compact`：只返回摘要、全局特征和歌词时间轴；传 `full` 才返回完整字段。纯音乐没有歌词时会返回按时间窗汇总的特征。
 
 ### Trae IDE 插件
 
@@ -174,7 +198,7 @@ node trae-plugin/setup.mjs
 
 工具：
 
-- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`（默认 true）、`asr_url`
+- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`（默认 `compact`）
 - `music_analyzer_health`：检查 ffmpeg / Node 状态
 
 ASR 服务启动后，插件会在没有 LRC 时自动识别歌词并逐句对齐；未启动时仍会返回音乐分析，只是没有歌词。
@@ -231,7 +255,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.1.2","ffmpeg":true}
+{"ok":true,"version":"0.3.0","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -272,7 +296,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.1.2","ffmpeg":true}
+{"ok":true,"version":"0.3.0","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -296,6 +320,9 @@ node analyze.mjs song.mp3 --lrc song.lrc
 | `audioBase64` | 是 | 音频的 Base64 |
 | `filename` | 否 | 用于判断格式，SILK/WAV 会按内容检测 |
 | `lrc` | 否 | LRC 文本，传入后自动做歌词对齐 |
+| `title` / `artist` | 否 | 歌名与歌手；用于在线歌词库匹配，不填则从文件名解析 |
+| `asr` | 否 | `true` 时在没有 LRC 的情况下使用 ASR |
+| `detail` | 否 | `compact` 返回省 token 的精简结果，`full` 返回完整字段 |
 | `options` | 否 | 分析参数，通常不用改 |
 
 响应：
@@ -584,16 +611,16 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.1.2**，见根目录 `VERSION`。
+当前仓库版本 **0.3.0**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.1.2
-- `integrations/server/package.json`：0.1.2
-- `integrations/asr`：0.1.2
-- Koishi / Discord / Telegram / WeChat 适配器：0.1.2
-- Mirai 插件描述：0.1.2
-- `integrations/deepseek-harness`：0.1.2
-- `trae-plugin`：0.1.2
-- `manifest.json` / `AGENTS.md`：0.1.2
+- `package.json`（分析内核）：0.3.0
+- `integrations/server/package.json`：0.3.0
+- `integrations/asr`：0.3.0
+- Koishi / Discord / Telegram / WeChat 适配器：0.3.0
+- Mirai 插件描述：0.3.0
+- `integrations/deepseek-harness`：0.3.0
+- `trae-plugin`：0.3.0
+- `manifest.json` / `AGENTS.md`：0.3.0
 
 ## 已知限制
 

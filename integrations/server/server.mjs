@@ -20,11 +20,11 @@
  *     }
  */
 import http from 'node:http';
-import { analyzeBuffer, buildSummary, hasFfmpeg } from './analyze-core.mjs';
+import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './analyze-core.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.1.2';
+const VERSION = '0.3.0';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 
@@ -90,16 +90,22 @@ const server = http.createServer(async (req, res) => {
     if (!audio.length) throw new Error('音频数据为空');
     if (audio.length > MAX_AUDIO) throw new Error('音频过大（上限 40MB）');
 
-    const { analysis, alignment, asr } = await analyzeBuffer({
+    const { analysis, alignment, asr, lyricsLookup } = await analyzeBuffer({
       buffer: audio,
       filename: payload.filename || 'audio.bin',
       lrc: payload.lrc || '',
       asr: payload.asr === true,
       asrUrl: payload.asrUrl,
+      title: payload.title || '',
+      artist: payload.artist || '',
       options: payload.options || {},
     });
-    const summary = buildSummary(analysis, alignment, payload.filename || 'audio', asr);
-    send(res, 200, { ok: true, text: summary.text, result: summary.result });
+    const detail = payload.detail === 'compact' ? 'compact' : 'full';
+    const summary =
+      detail === 'compact'
+        ? buildCompactSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup)
+        : buildSummary(analysis, alignment, payload.filename || 'audio', asr, lyricsLookup);
+    send(res, 200, { ok: true, detail, text: summary.text, result: summary.result });
   } catch (err) {
     console.error('[analyze]', err);
     send(res, 500, { ok: false, error: err && err.message ? err.message : String(err) });

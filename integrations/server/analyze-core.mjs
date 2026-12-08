@@ -19,6 +19,7 @@ import {
   analyzeChannelData,
   parseLRC,
   alignLyrics,
+  estimateKey,
   NOTE_NAMES,
 } from '../../music-analyzer.js';
 
@@ -28,6 +29,23 @@ const execFileAsync = promisify(execFile);
 
 const DEFAULT_FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const DEFAULT_ASR_URL = process.env.ASR_URL || 'http://127.0.0.1:8790/transcribe';
+const LOW_CONFIDENCE_THRESHOLD = (() => {
+  const value = Number(process.env.ASR_LOW_CONFIDENCE);
+  return Number.isFinite(value) && value > 0 && value <= 1 ? value : 0.85;
+})();
+const LYRICS_LOOKUP_ENABLED = (process.env.LYRICS_LOOKUP ?? '1') !== '0';
+const LYRICS_LOOKUP_URL = process.env.LYRICS_LOOKUP_URL || 'https://lrclib.net/api/search';
+const LYRICS_LOOKUP_GET_URL = process.env.LYRICS_LOOKUP_GET_URL || 'https://lrclib.net/api/get';
+const LYRICS_LOOKUP_TIMEOUT_MS = Number(process.env.LYRICS_LOOKUP_TIMEOUT_MS) || 6000;
+const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
+  Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
+const LYRICS_LOOKUP_USER_AGENT =
+  process.env.LYRICS_LOOKUP_USER_AGENT ||
+  'music-hear/0.3.0 (+https://github.com/asIrPt/music-hear)';
+const COMPACT_WINDOW_SEC = Math.min(
+  60,
+  Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
+);
 
 /** 检查 ffmpeg 是否可用 */
 export async function hasFfmpeg(ffmpegPath = DEFAULT_FFMPEG) {
@@ -138,6 +156,33 @@ async function decodeSilkAudio(buffer) {
   }
 }
 
+/**
+ * 把 Float32 PCM 编码成 16bit 单声道 WAV，供不支持 SILK 的 ASR 服务使用。
+ */
+function encodeWav16(pcm, sampleRate) {
+  const dataSize = pcm.length * 2;
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8);
+  buffer.write('fmt ', 12);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20); // PCM
+  buffer.writeUInt16LE(1, 22); // mono
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(dataSize, 40);
+
+  for (let i = 0; i < pcm.length; i++) {
+    const sample = Math.max(-1, Math.min(1, pcm[i]));
+    buffer.writeInt16LE(Math.round(sample * 32767), 44 + i * 2);
+  }
+  return buffer;
+}
+
 async function decodeWithFfmpeg(inputPath, ffmpegPath = DEFAULT_FFMPEG) {
   const outPath = path.join(os.tmpdir(), `ma-out-${randomUUID()}.f32`);
   try {
@@ -162,7 +207,8 @@ async function decodeWithFfmpeg(inputPath, ffmpegPath = DEFAULT_FFMPEG) {
 
 async function transcribeAudio(buffer, filename, asrUrl = DEFAULT_ASR_URL) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 300000);
+  const timeoutMs = Number(process.env.ASR_TIMEOUT_MS) || 900000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(asrUrl, {
       method: 'POST',
@@ -177,7 +223,7 @@ async function transcribeAudio(buffer, filename, asrUrl = DEFAULT_ASR_URL) {
     if (!data.ok) throw new Error(data.error || 'ASR 服务返回异常');
     return data;
   } catch (err) {
-    if (err && err.name === 'AbortError') throw new Error('ASR 超时（300 秒）');
+    if (err && err.name === 'AbortError') throw new Error(`ASR 超时（${Math.round(timeoutMs / 1000)} 秒）`);
     throw err;
   } finally {
     clearTimeout(timer);
@@ -198,6 +244,209 @@ function segmentsToLRC(segments) {
 }
 
 /**
+ * 把 ASR 分段置信度附加到对齐后的歌词行。
+ * 低置信度句子会在文本末尾加 “（?）”，方便人工重点校对。
+ */
+function markASRConfidence(alignment, asrResult) {
+  const segments = Array.isArray(asrResult?.segments) ? asrResult.segments : [];
+  if (!alignment || !segments.length) return;
+
+  const used = new Set();
+  let lowCount = 0;
+  for (const line of alignment.lines) {
+    let matchedIndex = -1;
+    let bestDiff = Infinity;
+    for (let index = 0; index < segments.length; index++) {
+      if (used.has(index)) continue;
+      const diff = Math.abs(Number(segments[index].start) - line.time);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        matchedIndex = index;
+      }
+    }
+    if (matchedIndex < 0 || bestDiff > 1.5) continue;
+    used.add(matchedIndex);
+
+    const confidence = Number(segments[matchedIndex].confidence);
+    if (!Number.isFinite(confidence)) continue;
+    line.confidence = Math.max(0, Math.min(1, confidence));
+    line.lowConfidence = line.confidence < LOW_CONFIDENCE_THRESHOLD;
+    if (line.lowConfidence) {
+      lowCount += 1;
+      line.text = `${line.text}（?）`;
+    }
+  }
+
+  alignment.lowConfidenceCount = lowCount;
+  alignment.lowConfidenceThreshold = LOW_CONFIDENCE_THRESHOLD;
+}
+
+/**
+ * 从文件名粗略解析歌手与歌名，例如 “周杰伦 - 晴天.mp3”。
+ */
+function parseTrackMeta(filename = '') {
+  const base = path.basename(String(filename), path.extname(String(filename)));
+  const cleaned = base
+    .replace(/^\s*\d{1,3}[\s._-]+/, '')
+    .replace(/_+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = cleaned.split(/\s+[-–—]\s+/);
+  if (parts.length >= 2) {
+    return { artist: parts[0].trim(), title: parts.slice(1).join(' - ').trim() };
+  }
+  return { artist: '', title: cleaned };
+}
+
+function normalizeTitle(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '')
+    .trim();
+}
+
+function hasCjk(value) {
+  return /[\u3400-\u9fff]/.test(String(value || ''));
+}
+
+async function fetchLyricsJson(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      headers: {
+        'user-agent': LYRICS_LOOKUP_USER_AGENT,
+        accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (response.status === 404) return { status: 404, data: null };
+    if (!response.ok) throw new Error(`歌词库返回 ${response.status}`);
+    return { status: response.status, data: await response.json() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getLyricsRecord(trackName, artistName, duration, timeoutMs) {
+  const params = new URLSearchParams();
+  params.set('track_name', trackName);
+  if (artistName) params.set('artist_name', artistName);
+  if (Number.isFinite(duration) && duration > 0) params.set('duration', String(Math.round(duration)));
+  const { data } = await fetchLyricsJson(
+    `${LYRICS_LOOKUP_GET_URL}?${params.toString()}`,
+    timeoutMs,
+  );
+  return data && typeof data === 'object' ? data : null;
+}
+
+async function searchLyricsLibrary(trackName, artistName, timeoutMs) {
+  const params = new URLSearchParams();
+  if (trackName) params.set('track_name', trackName);
+  if (artistName) params.set('artist_name', artistName);
+  const { data } = await fetchLyricsJson(`${LYRICS_LOOKUP_URL}?${params.toString()}`, timeoutMs);
+  return Array.isArray(data) ? data : [];
+}
+
+function formatLyricsRecord(record, fallbackTitle, fallbackArtist) {
+  if (!record || typeof record.syncedLyrics !== 'string' || !record.syncedLyrics.trim()) {
+    return null;
+  }
+  return {
+    provider: 'lrclib',
+    id: record.id ?? null,
+    title: record.trackName || fallbackTitle,
+    artist: record.artistName || fallbackArtist,
+    album: record.albumName || null,
+    duration: Number(record.duration) || null,
+    lrc: record.syncedLyrics,
+  };
+}
+
+/**
+ * 按歌名/歌手在线查找带时间轴的歌词。找不到、超时或关闭时返回 null。
+ * 只发送歌名、歌手和时长，不上传音频。
+ */
+export async function lookupLyrics({ title, artist, filename, duration } = {}) {
+  if (!LYRICS_LOOKUP_ENABLED) return null;
+
+  const meta = parseTrackMeta(filename);
+  const trackName = String(title || meta.title || '').trim();
+  const artistName = String(artist || meta.artist || '').trim();
+  if (!trackName) return null;
+
+  const durationSec = Number(duration);
+  const hasDuration = Number.isFinite(durationSec) && durationSec > 0;
+
+  // 首选 /api/get：返回单条记录，响应小、速度快，时长允许小幅误差
+  if (artistName && hasDuration) {
+    const base = Math.round(durationSec);
+    for (const delta of [0, -1, 1, -2, 2]) {
+      let record = null;
+      try {
+        record = await getLyricsRecord(trackName, artistName, base + delta, LYRICS_LOOKUP_TIMEOUT_MS);
+      } catch {
+        break;
+      }
+      const formatted = formatLyricsRecord(record, trackName, artistName);
+      if (
+        formatted &&
+        normalizeTitle(record.trackName) === normalizeTitle(trackName) &&
+        normalizeTitle(record.artistName) === normalizeTitle(artistName)
+      ) {
+        return formatted;
+      }
+    }
+    // 歌名、歌手、时长都齐全但没命中，通常就是库里没有，直接回退 ASR，避免再等一次搜索
+    return null;
+  }
+
+  // 文件名没有歌手时才用搜索兜底；过于宽泛的歌名（如 "blue"）容易误匹配，直接放弃
+  const titleWords = trackName.split(/\s+/).filter(Boolean).length;
+  if (!hasCjk(trackName) && titleWords < 2 && trackName.length < 8) return null;
+
+  let results = [];
+  try {
+    results = await searchLyricsLibrary(
+      trackName,
+      artistName,
+      LYRICS_LOOKUP_SEARCH_TIMEOUT_MS,
+    );
+  } catch {
+    return null;
+  }
+
+  const targetTitle = normalizeTitle(trackName);
+  const synced = results.filter(
+    (item) =>
+      typeof item.syncedLyrics === 'string' &&
+      item.syncedLyrics.trim() &&
+      normalizeTitle(item.trackName) === targetTitle &&
+      normalizeTitle(item.artistName),
+  );
+  if (!synced.length) return null;
+
+  let best = null;
+  let bestDiff = Infinity;
+  for (const item of synced) {
+    const itemDuration = Number(item.duration);
+    const diff = hasDuration && Number.isFinite(itemDuration)
+      ? Math.abs(itemDuration - durationSec)
+      : 0;
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = item;
+    }
+  }
+  if (!best) return null;
+
+  // 时长差太多，可能是同名不同版本，宁可回退到 ASR
+  if (hasDuration && bestDiff > Math.max(10, durationSec * 0.05)) return null;
+
+  return formatLyricsRecord(best, trackName, artistName);
+}
+
+/**
  * 分析一段音频 Buffer。
  * @param {object} input
  * @param {Buffer} input.buffer
@@ -213,6 +462,8 @@ export async function analyzeBuffer({
   lrc = '',
   asr = false,
   asrUrl = DEFAULT_ASR_URL,
+  title = '',
+  artist = '',
   options = {},
 }) {
   if (!buffer || !buffer.length) throw new Error('音频为空');
@@ -221,10 +472,16 @@ export async function analyzeBuffer({
   const inputPath = path.join(os.tmpdir(), `ma-in-${randomUUID()}${ext}`);
   await writeFile(inputPath, buffer);
 
+  // ASR 服务不认识 SILK，先转成 WAV 再发送
+  let asrBuffer = buffer;
+  let asrFilename = filename;
+
   try {
     let decoded;
     if (isSilk(buffer)) {
       decoded = await decodeSilkAudio(buffer);
+      asrBuffer = encodeWav16(decoded.pcm, decoded.sampleRate);
+      asrFilename = 'audio.wav';
     } else {
       // 先尝试按 WAV 解析（扩展名不可靠时也能工作），失败再交给 ffmpeg
       try {
@@ -242,21 +499,51 @@ export async function analyzeBuffer({
     const analysis = analyzeChannelData(decoded.pcm, decoded.sampleRate, analysisOptions);
     let alignment = lrc && String(lrc).trim() ? alignLyrics(analysis, parseLRC(lrc)) : null;
     let asrResult = null;
+    let lyricsLookup = null;
+
+    // 没有用户提供的 LRC 时，先尝试在线歌词库，命中就直接用准确歌词
+    if (!alignment) {
+      try {
+        const found = await lookupLyrics({ title, artist, filename, duration: analysis.duration });
+        if (found && found.lrc) {
+          alignment = alignLyrics(analysis, parseLRC(found.lrc));
+          if (alignment) {
+            alignment.source = 'lrclib';
+            alignment.lookup = {
+              provider: found.provider,
+              id: found.id,
+              title: found.title,
+              artist: found.artist,
+              album: found.album,
+              duration: found.duration,
+            };
+            lyricsLookup = { matched: true, ...alignment.lookup };
+          }
+        } else {
+          lyricsLookup = { matched: false };
+        }
+      } catch (err) {
+        lyricsLookup = { matched: false, error: err && err.message ? err.message : String(err) };
+      }
+    }
 
     if (!alignment && asr) {
       try {
-        asrResult = await transcribeAudio(buffer, filename, asrUrl);
+        asrResult = await transcribeAudio(asrBuffer, asrFilename, asrUrl);
         if (Array.isArray(asrResult.segments) && asrResult.segments.length) {
           const lrcText = segmentsToLRC(asrResult.segments);
           alignment = alignLyrics(analysis, parseLRC(lrcText));
-          if (alignment) alignment.source = 'asr';
+          if (alignment) {
+            alignment.source = 'asr';
+            markASRConfidence(alignment, asrResult);
+          }
         }
       } catch (err) {
         asrResult = { error: err && err.message ? err.message : String(err) };
       }
     }
 
-    return { analysis, alignment, asr: asrResult };
+    return { analysis, alignment, asr: asrResult, lyricsLookup };
   } finally {
     await unlink(inputPath).catch(() => {});
   }
@@ -291,10 +578,23 @@ function buildText(result) {
     `情感：${result.emotion.primary}（愉悦 ${d.valence} / 唤醒 ${d.arousal} / 紧张 ${d.tension} / 温暖 ${d.warmth}）`,
   );
   if (result.lyrics) {
-    const source = result.lyrics.source === 'asr' ? 'ASR 识别' : 'LRC';
+    const source =
+      result.lyrics.source === 'asr'
+        ? 'ASR 识别'
+        : result.lyrics.source === 'lrclib'
+          ? '在线歌词库'
+          : 'LRC';
     lines.push(
       `歌词：${source}，${result.lyrics.lineCount} 句，${Math.round(result.lyrics.matchedLineRatio * 100)}% 匹配到旋律`,
     );
+    const lowLines = result.lyrics.lines.filter((line) => line.lowConfidence);
+    if (lowLines.length) {
+      const samples = lowLines
+        .slice(0, 3)
+        .map((line) => `${fmtDuration(line.time)} ${line.text}`)
+        .join('；');
+      lines.push(`疑似听错：${lowLines.length} 句（${samples}）`);
+    }
   } else if (result.asr && result.asr.error) {
     lines.push(`歌词：ASR 不可用（${result.asr.error}）`);
   }
@@ -304,7 +604,7 @@ function buildText(result) {
 /**
  * 把完整分析结果压缩成适合 bot/LLM 使用的 JSON。
  */
-export function buildSummary(analysis, alignment, filename = 'audio', asr = null) {
+export function buildSummary(analysis, alignment, filename = 'audio', asr = null, lyricsLookup = null) {
   const num = (value, digits = 3) => (Number.isFinite(value) ? Number(value.toFixed(digits)) : null);
   const p = analysis.pitch;
   const t = analysis.timbre;
@@ -408,10 +708,15 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
           artist: alignment.meta.ar || null,
           lineCount: alignment.lineCount,
           matchedLineRatio: num(alignment.noteLineRatio),
+          lowConfidenceCount: alignment.lowConfidenceCount ?? null,
+          lowConfidenceThreshold: num(alignment.lowConfidenceThreshold, 2),
+          lookup: alignment.lookup || null,
           lines: alignment.lines.map((line) => ({
             time: num(line.time, 2),
             endTime: num(line.endTime, 2),
             text: line.text,
+            confidence: num(line.confidence, 2),
+            lowConfidence: line.lowConfidence === true,
             noteCount: line.noteCount,
             medianNote: line.medianNote,
             range: line.range,
@@ -432,7 +737,140 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
           error: asr.error || null,
         }
       : null,
+    lyricsLookup: lyricsLookup || null,
   };
 
   return { text: buildText(result), result };
+}
+
+/**
+ * 按时间窗汇总音频特征，供没有歌词的纯音乐或分析场景使用。
+ * 每窗只保留调性、和弦、响度和亮度，避免把逐帧数据塞给模型。
+ */
+function buildCompactWindows(analysis, windowSec) {
+  const duration = analysis.duration || 0;
+  const frames = analysis.frames || [];
+  const chords = analysis.harmony && Array.isArray(analysis.harmony.chords) ? analysis.harmony.chords : [];
+  if (!(duration > 0) || !frames.length) return [];
+
+  const windows = [];
+  for (let start = 0; start < duration; start += windowSec) {
+    const end = Math.min(duration, start + windowSec);
+    const chroma = new Float64Array(12);
+    let rmsSum = 0;
+    let centroidSum = 0;
+    let count = 0;
+
+    for (const frame of frames) {
+      if (frame.time < start || frame.time >= end) continue;
+      if (frame.rms > 1e-6) {
+        rmsSum += frame.rms;
+        centroidSum += (frame.timbre && frame.timbre.centroid) || 0;
+        count++;
+      }
+      for (let i = 0; i < 12; i++) chroma[i] += (frame.chroma && frame.chroma[i]) || 0;
+    }
+    if (!count) continue;
+
+    const key = estimateKey(chroma);
+    const labels = [];
+    for (const chord of chords) {
+      if (chord.start < end && chord.end > start) {
+        const label = chord.roman || chord.symbol;
+        if (label && !labels.includes(label)) labels.push(label);
+      }
+    }
+
+    windows.push({
+      t: Math.round(start * 10) / 10,
+      end: Math.round(end * 10) / 10,
+      key: key ? key.name : null,
+      chords: labels.slice(0, 4),
+      db: Math.round(20 * Math.log10(rmsSum / count) * 10) / 10,
+      centroidHz: Math.round(centroidSum / count),
+    });
+  }
+  return windows;
+}
+
+/**
+ * 面向 LLM 的紧凑结果：只保留摘要、时间轴和少量全局特征。
+ * 与 buildSummary 的 text 完全一致，result 体积通常只有原来的几分之一。
+ */
+export function buildCompactSummary(
+  analysis,
+  alignment,
+  filename = 'audio',
+  asr = null,
+  lyricsLookup = null,
+) {
+  const num = (value, digits = 3) => (Number.isFinite(value) ? Number(value.toFixed(digits)) : null);
+  const { text } = buildSummary(analysis, alignment, filename, asr, lyricsLookup);
+  const m = analysis.melody;
+  const h = analysis.harmony;
+  const t = analysis.timbre;
+
+  const result = {
+    file: filename,
+    durationSec: num(analysis.duration, 1),
+    key: analysis.key
+      ? { name: analysis.key.name, confidence: num(analysis.key.confidence) }
+      : null,
+    bpm: analysis.rhythm.bpm ? Math.round(analysis.rhythm.bpm) : null,
+    tempo: analysis.rhythm.tempoLabel,
+    melody: {
+      direction: m.contour.direction,
+      leapRatio: num(m.intervals.leapRatio),
+      range: m.range,
+    },
+    harmony: { progression: h.progression.slice(0, 12) },
+    timbre: t.labels
+      ? {
+          brightness: t.labels.brightness,
+          harmonicity: t.labels.harmonicity,
+          centroidHz: Math.round(t.centroid),
+        }
+      : null,
+    emotion: {
+      primary: analysis.emotion.primary,
+      dimensions: analysis.emotion.dimensions,
+    },
+    lyrics: alignment
+      ? {
+          source: alignment.source || 'lrc',
+          lineCount: alignment.lineCount,
+          matchedLineRatio: num(alignment.noteLineRatio, 2),
+          lowConfidenceCount: alignment.lowConfidenceCount ?? null,
+          lookup: alignment.lookup || null,
+          lines: alignment.lines.map((line) => ({
+            t: num(line.time, 2),
+            text: line.text,
+            conf: num(line.confidence, 2),
+            low: line.lowConfidence === true,
+            note: line.medianNote,
+            dir: line.contour ? line.contour.direction : null,
+            chords: (line.chords || []).slice(0, 3),
+            db: num(line.loudnessDb, 1),
+          })),
+        }
+      : null,
+    asr: asr
+      ? {
+          backend: asr.backend || null,
+          model: asr.model || null,
+          language: asr.language || null,
+          error: asr.error || null,
+        }
+      : null,
+    lookup: lyricsLookup
+      ? {
+          matched: lyricsLookup.matched === true,
+          provider: lyricsLookup.provider || null,
+          error: lyricsLookup.error || null,
+        }
+      : null,
+  };
+
+  if (!alignment) result.windows = buildCompactWindows(analysis, COMPACT_WINDOW_SEC);
+  return { text, result };
 }

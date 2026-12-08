@@ -1,6 +1,6 @@
 {
   "name": "music-hear-telegram",
-  "version": "0.1.2",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Telegram grammY 音乐分析适配器",

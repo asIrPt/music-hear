@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
- * 安装并启动 Vosk ASR 服务。
+ * 安装并启动本地 ASR 服务。
  *
  * 用法：
- *   node integrations/asr/setup.mjs            # 安装依赖和模型
- *   node integrations/asr/setup.mjs --start    # 安装后后台启动
+ *   node integrations/asr/setup.mjs                         # Vosk（默认，轻量）
+ *   node integrations/asr/setup.mjs --backend whisper       # faster-whisper + Demucs
+ *   node integrations/asr/setup.mjs --backend whisper --start
+ *   node integrations/asr/setup.mjs --backend whisper --start --restart
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,6 +23,9 @@ const MODEL_NAME = 'vosk-model-small-cn-0.22';
 const MODEL_ROOT = path.join(os.homedir(), '.cache', 'music-hear', 'asr');
 const MODEL_DIR = path.join(MODEL_ROOT, MODEL_NAME);
 const MODEL_URL = process.env.ASR_MODEL_URL || `https://alphacephei.com/vosk/models/${MODEL_NAME}.zip`;
+const TORCH_INDEX = 'https://download.pytorch.org/whl/cu128';
+const ASR_LOG_DIR = path.join(REPO_ROOT, '.music-hear');
+const ASR_PID_FILE = path.join(ASR_LOG_DIR, 'asr.pid');
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -31,7 +36,7 @@ function parseArgs(argv) {
       continue;
     }
     const key = item.slice(2);
-    if (['start', 'skip-model', 'help'].includes(key)) args[key] = true;
+    if (['start', 'skip-model', 'restart', 'cpu', 'no-demucs', 'help'].includes(key)) args[key] = true;
     else args[key] = argv[++i];
   }
   return args;
@@ -42,20 +47,47 @@ function printJson(value) {
 }
 
 const args = parseArgs(process.argv.slice(2));
+const backend = String(args.backend || 'vosk').toLowerCase();
+const whisperBackend = backend === 'whisper' || backend === 'faster-whisper';
+if (!whisperBackend && backend !== 'vosk') {
+  printJson({ ok: false, error: `不支持的后端：${backend}（可选 vosk / whisper）` });
+  process.exit(1);
+}
+const whisperModel = args['whisper-model'] || process.env.WHISPER_MODEL || 'large-v3-turbo';
+const isWhisperPath = path.isAbsolute(whisperModel) || /[\\/]/.test(whisperModel);
+const whisperModelDir = isWhisperPath
+  ? whisperModel
+  : path.join(MODEL_ROOT, `faster-whisper-${whisperModel.replace(/[^\w.-]/g, '_')}`);
+const whisperDevice = args.device || process.env.WHISPER_DEVICE || 'auto';
+const whisperLanguage = args.language || process.env.WHISPER_LANGUAGE || 'auto';
+const demucsEnabled = !args['no-demucs'];
+const demucsModel = args['demucs-model'] || process.env.DEMUCS_MODEL || 'htdemucs';
+const desiredBackend = whisperBackend ? 'faster-whisper' : 'vosk';
+
 if (args.help) {
-  console.log(`Vosk ASR 安装器
+  console.log(`本地 ASR 安装器
 
 用法：
-  node integrations/asr/setup.mjs [--start] [--skip-model]
+  node integrations/asr/setup.mjs [--backend vosk|whisper] [--start] [--restart]
 
---start       安装完成后后台启动 ASR 服务
---skip-model  跳过模型下载
+--backend <name>    vosk（默认，轻量）或 whisper（faster-whisper + Demucs，效果更好）
+--start             安装完成后后台启动 ASR 服务
+--restart           启动前先停止已有实例
+--skip-model        跳过模型下载
+--whisper-model     默认 large-v3-turbo
+--device            auto / cuda / cpu，默认 auto
+--language          auto（默认，自动检测）/ zh / en / ja...
+--no-demucs         关闭人声分离（更快，但唱歌识别更差）
 `);
   process.exit(0);
 }
 
-function run(command, commandArgs, cwd) {
-  const result = spawnSync(command, commandArgs, { cwd, stdio: 'inherit' });
+function run(command, commandArgs, cwd, extraEnv) {
+  const result = spawnSync(command, commandArgs, {
+    cwd,
+    stdio: 'inherit',
+    env: { ...process.env, ...(extraEnv || {}) },
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} 退出码 ${result.status}`);
 }
@@ -88,6 +120,27 @@ async function checkHealth() {
   }
 }
 
+function stopExisting() {
+  let pid = null;
+  try {
+    pid = Number.parseInt(fs.readFileSync(ASR_PID_FILE, 'utf8'), 10);
+  } catch {
+    return;
+  }
+  if (!Number.isFinite(pid) || pid <= 0) return;
+  try {
+    if (IS_WIN) spawnSync('taskkill', ['/PID', String(pid), '/F'], { stdio: 'ignore' });
+    else process.kill(pid, 'SIGTERM');
+  } catch {
+    // 进程可能已经退出
+  }
+  try {
+    fs.rmSync(ASR_PID_FILE, { force: true });
+  } catch {
+    // ignore
+  }
+}
+
 async function main() {
   const python = detectPython();
   if (!python) throw new Error('未找到 Python 3.9+，请先安装 Python 3.11');
@@ -95,56 +148,132 @@ async function main() {
   if (!fs.existsSync(PYTHON)) {
     run(python.command, [...python.prefix, '-m', 'venv', VENV], HERE);
   }
-  run(PYTHON, ['-m', 'pip', 'install', '-q', '-r', path.join(HERE, 'requirements.txt')], HERE);
+  run(PYTHON, ['-m', 'pip', 'install', '-q', '--upgrade', 'pip'], HERE);
 
-  if (!args['skip-model'] && !hasModel()) {
-    fs.mkdirSync(MODEL_ROOT, { recursive: true });
-    run(PYTHON, [path.join(HERE, 'download_model.py'), MODEL_URL, MODEL_ROOT], HERE);
+  if (whisperBackend) {
+    if (args.cpu) {
+      run(PYTHON, ['-m', 'pip', 'install', 'torch', 'torchaudio'], HERE);
+    } else {
+      try {
+        run(
+          PYTHON,
+          ['-m', 'pip', 'install', 'torch', 'torchaudio', '--index-url', TORCH_INDEX],
+          HERE,
+        );
+      } catch (err) {
+        console.error(`[asr] CUDA 版 PyTorch 安装失败，改用 CPU 版：${err.message}`);
+        run(PYTHON, ['-m', 'pip', 'install', 'torch', 'torchaudio'], HERE);
+      }
+    }
+    run(
+      PYTHON,
+      ['-m', 'pip', 'install', '-q', '-r', path.join(HERE, 'requirements-whisper.txt')],
+      HERE,
+      { HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com', HF_HUB_DISABLE_XET: '1' },
+    );
+    if (!args['skip-model'] && !isWhisperPath && !fs.existsSync(path.join(whisperModelDir, 'model.bin'))) {
+      fs.mkdirSync(MODEL_ROOT, { recursive: true });
+      const code =
+        'from faster_whisper.utils import download_model\n' +
+        `print(download_model(${JSON.stringify(whisperModel)}, output_dir=${JSON.stringify(whisperModelDir)}))`;
+      try {
+        run(PYTHON, ['-c', code], HERE, {
+          HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com',
+          HF_HUB_DISABLE_XET: '1',
+        });
+      } catch (err) {
+        console.error(`[asr] Whisper 模型下载失败，启动后会自动重试：${err.message}`);
+      }
+    }
+  } else {
+    run(PYTHON, ['-m', 'pip', 'install', '-q', '-r', path.join(HERE, 'requirements.txt')], HERE);
+    if (!args['skip-model'] && !hasModel()) {
+      fs.mkdirSync(MODEL_ROOT, { recursive: true });
+      run(PYTHON, [path.join(HERE, 'download_model.py'), MODEL_URL, MODEL_ROOT], HERE);
+    }
+  }
+
+  if (args.restart) {
+    stopExisting();
+    for (let i = 0; i < 20; i++) {
+      if (!(await checkHealth())) break;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
   }
 
   let started = false;
   let health = await checkHealth();
-  if (!health && args.start) {
-    const logDir = path.join(REPO_ROOT, '.music-hear');
-    fs.mkdirSync(logDir, { recursive: true });
-    const logPath = path.join(logDir, 'asr.log');
+  const backendMismatch = health && health.backend !== desiredBackend;
+  if (args.start && (!health || (backendMismatch && args.restart))) {
+    fs.mkdirSync(ASR_LOG_DIR, { recursive: true });
+    const logPath = path.join(ASR_LOG_DIR, 'asr.log');
     const logFd = fs.openSync(logPath, 'a');
     const child = spawn(PYTHON, [path.join(HERE, 'asr_server.py')], {
       cwd: HERE,
       env: {
         ...process.env,
-        VOSK_MODEL_PATH: MODEL_DIR,
         ASR_HOST: '127.0.0.1',
         ASR_PORT: '8790',
+        ASR_BACKEND: whisperBackend ? 'whisper' : 'vosk',
+        VOSK_MODEL_PATH: MODEL_DIR,
+        WHISPER_MODEL:
+          fs.existsSync(path.join(whisperModelDir, 'model.bin')) ? whisperModelDir : whisperModel,
+        WHISPER_LANGUAGE: whisperLanguage,
+        WHISPER_DEVICE: whisperDevice,
+        DEMUCS: demucsEnabled ? '1' : '0',
+        DEMUCS_MODEL: demucsModel,
+        HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com',
+        HF_HUB_DISABLE_XET: '1',
       },
       detached: true,
       stdio: ['ignore', logFd, logFd],
     });
     child.unref();
     fs.closeSync(logFd);
-    fs.writeFileSync(path.join(logDir, 'asr.pid'), String(child.pid), 'utf8');
+    fs.writeFileSync(ASR_PID_FILE, String(child.pid), 'utf8');
     started = true;
-    for (let i = 0; i < 40; i++) {
+
+    const attempts = whisperBackend ? 1800 : 40;
+    for (let i = 0; i < attempts; i++) {
       await new Promise((resolve) => setTimeout(resolve, 500));
       health = await checkHealth();
-      if (health) break;
+      if (health && health.loaded) break;
+      if (health && health.error) break;
     }
+  }
+
+  const nextSteps = [];
+  if (!health) {
+    nextSteps.push('启动 ASR：node integrations/asr/setup.mjs --backend ' + (whisperBackend ? 'whisper' : 'vosk') + ' --start');
+  } else if (backendMismatch) {
+    nextSteps.push(`当前运行的是 ${health.backend}，需要加 --restart 切换到 ${desiredBackend}`);
+  }
+  nextSteps.push('分析服务需要设置 ASR_URL=http://127.0.0.1:8790/transcribe（默认值即为此）');
+  if (whisperBackend) {
+    nextSteps.push('首次识别会下载 Whisper / Demucs 模型（约 1.6GB），请保持网络畅通');
+    nextSteps.push('显存不足或 CUDA 不可用时会自动回退 CPU，速度较慢');
+  } else {
+    nextSteps.push('Vosk 是轻量离线模型，对唱歌的识别会有误差；需要更好效果请用 --backend whisper');
   }
 
   printJson({
     ok: true,
+    backend: desiredBackend,
     python: `${python.command} ${python.prefix.join(' ')}`.trim(),
     venv: VENV,
-    model: MODEL_DIR,
-    modelReady: hasModel(),
+    model: whisperBackend
+      ? fs.existsSync(path.join(whisperModelDir, 'model.bin'))
+        ? whisperModelDir
+        : whisperModel
+      : MODEL_DIR,
+    device: whisperBackend ? whisperDevice : null,
+    language: whisperBackend ? whisperLanguage : 'zh',
+    demucs: whisperBackend ? demucsEnabled : null,
+    modelReady: whisperBackend ? Boolean(health && health.loaded) : hasModel(),
     started,
     health,
     startCommand: `"${PYTHON}" "${path.join(HERE, 'asr_server.py')}"`,
-    nextSteps: [
-      '启动 ASR：node integrations/asr/setup.mjs --start（或直接运行 startCommand）',
-      '分析服务需要设置 ASR_URL=http://127.0.0.1:8790/transcribe（默认值即为此）',
-      'Vosk 是轻量离线模型，对唱歌的识别会有误差，结果仅作参考',
-    ],
+    nextSteps,
   });
 }
 

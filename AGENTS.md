@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `music-hear` 的安装。
 
-当前版本：**0.1.2**
+当前版本：**0.3.0**
 
 ## 0. 先决条件
 
@@ -38,15 +38,19 @@
 
 ### 本地 ASR（歌词识别）
 
-如果用户需要“自动识别歌词”，先安装并启动 Vosk ASR：
+如果用户需要“自动识别歌词”，先安装并启动本地 ASR：
 
 ```bash
+# 轻量：Vosk
 node integrations/asr/setup.mjs --start
+
+# 更好效果：faster-whisper + Demucs 人声分离（推荐，需要 GPU 或耐心等 CPU）
+node integrations/asr/setup.mjs --backend whisper --start --restart
 ```
 
 服务监听 `http://127.0.0.1:8790`，分析服务默认 `ASR_URL` 指向它。所有 bot 与 MCP 工具默认发送 `asr: true`；ASR 不可用时会退回纯音乐分析，不会让分析失败。
 
-Vosk 对唱歌的识别误差较大，结果只作参考。
+Whisper 后端首次安装 PyTorch（约 2.7GB）并下载 `large-v3-turbo`（约 1.6GB）；CUDA 不可用时自动回退 CPU。默认自动检测语言（`WHISPER_LANGUAGE=auto`），也可指定 `zh` / `en` / `ja` 等；另有 `ASR_BACKEND`、`WHISPER_MODEL`、`WHISPER_DEVICE`、`WHISPER_PROMPT`、`WHISPER_CONDITION=0`、`DEMUCS=0`、`ASR_LOW_CONFIDENCE`。没有 LRC 时会先按文件名（歌手 - 歌名）查 LRCLIB 在线歌词库，命中就用准确歌词，找不到再走 ASR；可用 `LYRICS_LOOKUP=0` 关闭，只发送歌名/歌手，不上传音频。ASR 结果低于阈值的句子末尾会标 `（?）`，摘要里显示“疑似听错”。唱歌识别仍建议人工校对；已有 LRC 时直接传 LRC 更准。
 
 ### DeepSeek Harness（dsh）
 
@@ -70,11 +74,11 @@ node setup.mjs
 
 工具名：
 
-- `mcp__music-hear__analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr`、`asr_url`）
+- `mcp__music-hear__analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr`、`asr_url`、`title`、`artist`、`detail`）
 - `mcp__music-hear__music_analyzer_health`
 - `mcp__music-hear__music_analyzer_start`（参数：可选 `port`）
 
-`analyze_music` 的 `asr` 默认 true；没有 LRC 时会调用 ASR 生成歌词并对齐。
+`analyze_music` 的 `asr` 默认 true；没有 LRC 时先查在线歌词库，再调用 ASR 生成歌词并对齐。`detail` 默认 `compact`（省 token），传 `full` 返回完整字段。
 
 ### Trae IDE 插件
 
@@ -88,7 +92,7 @@ node trae-plugin/setup.mjs
 
 工具名（可能带 Trae 的 server 前缀）：
 
-- `analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr` 默认 true、`asr_url`）
+- `analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr` 默认 true、`asr_url`、`title`、`artist`、`detail`）
 - `music_analyzer_health`
 
 这个插件是自包含的，直接分析本地文件，不依赖 HTTP 分析服务；ASR 服务启动后会额外生成歌词。WAV/SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机 ffmpeg。
@@ -141,7 +145,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.1.2","ffmpeg":true}
+{"ok":true,"version":"0.3.0","ffmpeg":true}
 ```
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
@@ -227,7 +231,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.1.2",
+  "version": "0.3.0",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/music_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -251,4 +255,4 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.1.2`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.3.0`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。

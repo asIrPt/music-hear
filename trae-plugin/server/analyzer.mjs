@@ -3,12 +3,20 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { analyzeBuffer, buildSummary, hasFfmpeg } from './analyze-core.mjs';
+import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './analyze-core.mjs';
 
-const VERSION = '0.1.2';
+const VERSION = '0.3.0';
 const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
-export async function analyzeMusic(filePath, lrcPath, asr = true, asrUrl) {
+export async function analyzeMusic(
+  filePath,
+  lrcPath,
+  asr = true,
+  asrUrl,
+  title = '',
+  artist = '',
+  detail = 'compact',
+) {
   if (!filePath || typeof filePath !== 'string') throw new Error('缺少 file_path');
 
   const absolute = path.resolve(filePath);
@@ -27,14 +35,20 @@ export async function analyzeMusic(filePath, lrcPath, asr = true, asrUrl) {
     });
   }
 
-  const { analysis, alignment, asr: asrResult } = await analyzeBuffer({
+  const { analysis, alignment, asr: asrResult, lyricsLookup } = await analyzeBuffer({
     buffer,
     filename: path.basename(absolute),
     lrc,
     asr: asr !== false,
     asrUrl,
+    title,
+    artist,
   });
-  return buildSummary(analysis, alignment, path.basename(absolute), asrResult);
+  const summary =
+    detail === 'full'
+      ? buildSummary(analysis, alignment, path.basename(absolute), asrResult, lyricsLookup)
+      : buildCompactSummary(analysis, alignment, path.basename(absolute), asrResult, lyricsLookup);
+  return summary;
 }
 
 export async function healthInfo() {

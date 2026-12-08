@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.1.2';
+const VERSION = '0.3.0';
 
 const TOOLS = [
   {
@@ -29,6 +29,19 @@ const TOOLS = [
         asr_url: {
           type: 'string',
           description: '可选，ASR 服务地址，默认 http://127.0.0.1:8790/transcribe',
+        },
+        title: {
+          type: 'string',
+          description: '可选，歌名；用于在线歌词库匹配，不填则从文件名解析',
+        },
+        artist: {
+          type: 'string',
+          description: '可选，歌手；用于在线歌词库匹配，不填则从文件名解析',
+        },
+        detail: {
+          type: 'string',
+          enum: ['compact', 'full'],
+          description: '返回详细程度：compact（默认，省 token）或 full',
         },
       },
       required: ['file_path'],
@@ -64,8 +77,16 @@ async function callTool(name, args) {
   }
   if (name === 'analyze_music') {
     try {
-      const data = await analyzeMusic(args && args.file_path, args && args.lrc_path, args && args.asr, args && args.asr_url);
-      return textResult(`${data.text}\n\n${JSON.stringify(data.result, null, 2)}`);
+      const data = await analyzeMusic(
+        args && args.file_path,
+        args && args.lrc_path,
+        args && args.asr,
+        args && args.asr_url,
+        args && args.title,
+        args && args.artist,
+        args && args.detail,
+      );
+      return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
     } catch (err) {
       return errorResult(`分析失败：${err && err.message ? err.message : err}`);
     }
