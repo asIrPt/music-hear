@@ -42,7 +42,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'music-hear/0.3.1 (+https://github.com/asIrPt/music-hear)';
+  'music-hear/0.3.2 (+https://github.com/asIrPt/music-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -493,7 +493,7 @@ export async function analyzeBuffer({
     }
 
     const analysisOptions = { frameSize: 4096, hopSize: 2048 };
-    for (const key of ['frameSize', 'hopSize', 'minFrequency', 'maxFrequency']) {
+    for (const key of ['frameSize', 'hopSize', 'minFrequency', 'maxFrequency', 'curveWindowSec']) {
       if (options && options[key] != null) analysisOptions[key] = options[key];
     }
 
@@ -582,6 +582,15 @@ function buildText(result) {
       .slice(0, 2);
     const suffix = others.length ? `；候选 ${others.join('、')}` : '';
     lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${suffix}`);
+  }
+  if (result.spectralCurve) {
+    const sc = result.spectralCurve;
+    const peaks = sc.high.peakTimes.length
+      ? `，高频峰值 ${sc.high.peakTimes.slice(0, 3).map((time) => fmtDuration(time)).join('/')}`
+      : '';
+    lines.push(
+      `频谱走势：质心 ${Math.round(sc.centroid.start)}→${Math.round(sc.centroid.end)} Hz（${sc.centroid.label}），高频 ${(sc.high.start * 100).toFixed(1)}%→${(sc.high.end * 100).toFixed(1)}%（${sc.high.label}）${peaks}`,
+    );
   }
   const d = result.emotion.dimensions;
   lines.push(
@@ -673,6 +682,7 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
           })),
         }
       : null,
+    spectralCurve: analysis.spectralCurve || null,
     melody: {
       noteCount: m.noteCount,
       notesPerSecond: num(m.notesPerSecond, 2),
@@ -783,6 +793,7 @@ function buildCompactWindows(analysis, windowSec) {
     const chroma = new Float64Array(12);
     let rmsSum = 0;
     let centroidSum = 0;
+    let highSum = 0;
     let count = 0;
 
     for (const frame of frames) {
@@ -790,6 +801,7 @@ function buildCompactWindows(analysis, windowSec) {
       if (frame.rms > 1e-6) {
         rmsSum += frame.rms;
         centroidSum += (frame.timbre && frame.timbre.centroid) || 0;
+        highSum += (frame.timbre && frame.timbre.highRatio) || 0;
         count++;
       }
       for (let i = 0; i < 12; i++) chroma[i] += (frame.chroma && frame.chroma[i]) || 0;
@@ -812,6 +824,7 @@ function buildCompactWindows(analysis, windowSec) {
       chords: labels.slice(0, 4),
       db: Math.round(20 * Math.log10(rmsSum / count) * 10) / 10,
       centroidHz: Math.round(centroidSum / count),
+      highRatio: Math.round((highSum / count) * 1000) / 1000,
     });
   }
   return windows;
@@ -860,6 +873,30 @@ export function buildCompactSummary(
           primary: analysis.instruments.primary,
           confidence: num(analysis.instruments.confidence, 2),
           detected: analysis.instruments.detected,
+        }
+      : null,
+    spectralCurve: analysis.spectralCurve
+      ? {
+          windowSec: analysis.spectralCurve.windowSec,
+          points: analysis.spectralCurve.points.map((point) => [
+            point.t,
+            point.centroid,
+            point.high,
+          ]),
+          centroid: {
+            label: analysis.spectralCurve.centroid.label,
+            deltaPct: num(analysis.spectralCurve.centroid.deltaPct, 2),
+            cv: num(analysis.spectralCurve.centroid.cv, 2),
+            peakTimes: analysis.spectralCurve.centroid.peakTimes,
+          },
+          high: {
+            label: analysis.spectralCurve.high.label,
+            deltaPct: num(analysis.spectralCurve.high.deltaPct, 2),
+            cv: num(analysis.spectralCurve.high.cv, 2),
+            peakTimes: analysis.spectralCurve.high.peakTimes,
+          },
+          correlation: num(analysis.spectralCurve.correlation, 2),
+          signature: analysis.spectralCurve.signature,
         }
       : null,
     emotion: {

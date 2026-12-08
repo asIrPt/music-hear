@@ -1,8 +1,8 @@
 # music-hear
 
-> 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、节奏、情感与歌词对齐的结构化结果。
+> 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.3.1**
+> 当前版本：**0.3.2**
 
 `music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -12,6 +12,7 @@
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
 - **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选
+- **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
 - **节奏与力度**：BPM、起音密度、节奏规整度、渐强/渐弱
@@ -32,7 +33,7 @@ music-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.3.1）
+├─ VERSION                  # 仓库版本（0.3.2）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -256,7 +257,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.3.1","ffmpeg":true}
+{"ok":true,"version":"0.3.2","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -297,7 +298,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.3.1","ffmpeg":true}
+{"ok":true,"version":"0.3.2","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -613,16 +614,16 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.3.1**，见根目录 `VERSION`。
+当前仓库版本 **0.3.2**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.3.1
-- `integrations/server/package.json`：0.3.1
-- `integrations/asr`：0.3.1
-- Koishi / Discord / Telegram / WeChat 适配器：0.3.1
-- Mirai 插件描述：0.3.1
-- `integrations/deepseek-harness`：0.3.1
-- `trae-plugin`：0.3.1
-- `manifest.json` / `AGENTS.md`：0.3.1
+- `package.json`（分析内核）：0.3.2
+- `integrations/server/package.json`：0.3.2
+- `integrations/asr`：0.3.2
+- Koishi / Discord / Telegram / WeChat 适配器：0.3.2
+- Mirai 插件描述：0.3.2
+- `integrations/deepseek-harness`：0.3.2
+- `trae-plugin`：0.3.2
+- `manifest.json` / `AGENTS.md`：0.3.2
 
 ## 已知限制
 

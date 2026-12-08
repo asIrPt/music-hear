@@ -55,6 +55,8 @@ export const DEFAULT_OPTIONS = Object.freeze({
   pitchClarityThreshold: 0.5,
   /** 是否做音高检测 */
   pitchEnabled: true,
+  /** 频谱走势曲线的分段时长（秒） */
+  curveWindowSec: 5,
   /** 进度回调：(progress: 0~1, index, total) 每 16 帧触发一次 */
   onProgress: null,
 });
@@ -1368,6 +1370,185 @@ function buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness
 }
 
 /* ============================================================
+ * 频谱走势曲线（分段质心 / 高频能量）
+ * ============================================================ */
+
+const CURVE_SIGNATURE_POINTS = 16;
+
+/** 曲线趋势标签 */
+function curveTrendLabel(deltaPct) {
+  if (deltaPct > 0.08) return '整体上升';
+  if (deltaPct < -0.08) return '整体下降';
+  return '整体平稳';
+}
+
+/** 曲线波动标签 */
+function curveVariabilityLabel(cv) {
+  if (cv > 0.12) return '波动大';
+  if (cv > 0.06) return '有起伏';
+  return '起伏小';
+}
+
+/** 线性回归斜率（单位：值 / 秒） */
+function linearSlope(times, values) {
+  const n = values.length;
+  if (n < 2) return 0;
+  let sumX = 0;
+  let sumY = 0;
+  let sumXY = 0;
+  let sumXX = 0;
+  for (let i = 0; i < n; i++) {
+    sumX += times[i];
+    sumY += values[i];
+    sumXY += times[i] * values[i];
+    sumXX += times[i] * times[i];
+  }
+  const denom = n * sumXX - sumX * sumX;
+  return denom > EPS ? (n * sumXY - sumX * sumY) / denom : 0;
+}
+
+/** 把序列线性重采样到固定点数，便于比较不同时长的曲线 */
+function resampleSeries(values, count) {
+  if (!values.length) return [];
+  if (values.length === 1) return new Array(count).fill(values[0]);
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const pos = (i * (values.length - 1)) / (count - 1);
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    const frac = pos - lo;
+    out.push(values[lo] + (values[hi] - values[lo]) * frac);
+  }
+  return out;
+}
+
+/**
+ * 描述一条曲线的形状：首尾变化、波动、斜率、峰值位置。
+ * 这些统计量对“平均值相同但走势不同”的变奏更敏感。
+ */
+function describeCurve(values, times) {
+  const mean = meanOf(values);
+  const std = stdOf(values, mean);
+  const edgeCount = Math.max(1, Math.round(values.length * 0.2));
+  const start = meanOf(values.slice(0, edgeCount));
+  const end = meanOf(values.slice(-edgeCount));
+  const delta = end - start;
+  const deltaPct = mean > 0 ? delta / mean : 0;
+
+  let min = Infinity;
+  let max = -Infinity;
+  for (const value of values) {
+    if (value < min) min = value;
+    if (value > max) max = value;
+  }
+
+  const peakTimes = [];
+  const threshold = mean + std * 0.3;
+  for (let i = 1; i < values.length - 1; i++) {
+    if (values[i] >= values[i - 1] && values[i] > values[i + 1] && values[i] > threshold) {
+      if (!peakTimes.length || times[i] - peakTimes[peakTimes.length - 1] >= 2) {
+        peakTimes.push(times[i]);
+      }
+    }
+  }
+
+  return {
+    mean: Number(mean.toFixed(3)),
+    std: Number(std.toFixed(3)),
+    cv: Number((mean > 0 ? std / mean : 0).toFixed(3)),
+    start: Number(start.toFixed(3)),
+    end: Number(end.toFixed(3)),
+    deltaPct: Number(deltaPct.toFixed(3)),
+    slopePerSec: Number(linearSlope(times, values).toFixed(3)),
+    min: Number(min.toFixed(3)),
+    max: Number(max.toFixed(3)),
+    peakCount: peakTimes.length,
+    peakTimes: peakTimes.map((time) => Number(time.toFixed(1))),
+  };
+}
+
+/**
+ * 分段统计频谱质心与高频能量，输出走势曲线和形状签名。
+ * 签名按自身均值归一化，专门用于比较两段音频“走势”而不是“平均值”。
+ *
+ * @param {object[]} frames
+ * @param {number} sampleRate
+ * @param {number} hopSize
+ * @param {number} duration
+ * @param {object} options
+ * @returns {object|null}
+ */
+function buildSpectralCurve(frames, sampleRate, hopSize, duration, options) {
+  const windowSec = Math.max(1, Number(options.curveWindowSec) || 5);
+  if (!frames.length || !(duration > 0)) return null;
+
+  const points = [];
+  for (let start = 0; start < duration; start += windowSec) {
+    const end = Math.min(duration, start + windowSec);
+    let weight = 0;
+    let centroidSum = 0;
+    let highSum = 0;
+    let count = 0;
+
+    for (const frame of frames) {
+      if (frame.time < start || frame.time >= end) continue;
+      if (!(frame.rms >= options.silenceRms)) continue;
+      const w = frame.rms * frame.rms;
+      const timbre = frame.timbre || {};
+      weight += w;
+      centroidSum += (timbre.centroid || 0) * w;
+      highSum += (timbre.highRatio || 0) * w;
+      count++;
+    }
+    if (!count || !(weight > 0)) continue;
+
+    const meanSq = weight / count;
+    const centroid = centroidSum / weight;
+    const high = highSum / weight;
+    points.push({
+      t: Number(start.toFixed(2)),
+      end: Number(end.toFixed(2)),
+      centroid: Math.round(centroid),
+      high: Number(high.toFixed(3)),
+      highDb: Number((10 * Math.log10(meanSq * high + 1e-12)).toFixed(1)),
+      rmsDb: Number((10 * Math.log10(meanSq + 1e-12)).toFixed(1)),
+    });
+  }
+
+  if (points.length < 2) return null;
+
+  const times = points.map((point) => point.t + (point.end - point.t) / 2);
+  const centroidValues = points.map((point) => point.centroid);
+  const highValues = points.map((point) => point.high);
+
+  const centroid = describeCurve(centroidValues, times);
+  centroid.label = `${curveTrendLabel(centroid.deltaPct)} · ${curveVariabilityLabel(centroid.cv)}`;
+  const high = describeCurve(highValues, times);
+  high.label = `${curveTrendLabel(high.deltaPct)} · ${curveVariabilityLabel(high.cv)}`;
+
+  const signatureCount = Math.min(CURVE_SIGNATURE_POINTS, Math.max(4, points.length));
+  const normalizeShape = (values) => {
+    const mean = meanOf(values);
+    return resampleSeries(values, signatureCount).map((value) =>
+      mean > 0 ? Number((value / mean).toFixed(3)) : 0,
+    );
+  };
+
+  return {
+    windowSec,
+    pointCount: points.length,
+    points,
+    centroid,
+    high,
+    correlation: Number(pearson(centroidValues, highValues).toFixed(3)),
+    signature: {
+      centroid: normalizeShape(centroidValues),
+      high: normalizeShape(highValues),
+    },
+  };
+}
+
+/* ============================================================
  * 乐器推测（基于音色、频谱分布与节奏统计的启发式判断）
  * ============================================================ */
 
@@ -1758,6 +1939,7 @@ function resolveOptions(userOptions, sampleRate) {
  *   key:object|null, chroma:Float32Array,
  *   pitch:object, timbre:object, loudness:object,
  *   melody:object, harmony:object, rhythm:object, dynamics:object, emotion:object,
+ *   instruments:object|null, spectralCurve:object|null,
  *   frames:object[]
  * }}
  */
@@ -1949,6 +2131,7 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
   const dynamics = buildDynamics(frames);
   const emotion = buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness });
   const instruments = estimateInstruments({ timbre, pitch, melody, frames });
+  const spectralCurve = buildSpectralCurve(frames, sampleRate, hop, duration, options);
 
   return {
     duration,
@@ -1959,6 +2142,7 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
     pitch,
     timbre,
     instruments,
+    spectralCurve,
     loudness,
     melody,
     harmony,
