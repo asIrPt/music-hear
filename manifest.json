@@ -10,7 +10,15 @@
     "health": "http://127.0.0.1:8787/health",
     "host": "127.0.0.1",
     "port": 8787,
-    "docker": "docker compose up -d"
+    "docker": "docker compose up -d",
+    "asr": {
+      "directory": "integrations/asr",
+      "health": "http://127.0.0.1:8790/health",
+      "endpoint": "http://127.0.0.1:8790/transcribe",
+      "setup": "node integrations/asr/setup.mjs --start",
+      "backend": "vosk",
+      "model": "vosk-model-small-cn-0.22"
+    }
   },
   "bots": [
     {
@@ -165,14 +173,15 @@
       "name": "DeepSeek Harness (dsh)",
       "type": "mcp",
       "source": "integrations/deepseek-harness",
-      "setup": "node integrations/deepseek-harness/setup.mjs --profile web",
-      "clientPackage": "@deepseek-ai/dsh-mcp-client",
+      "setup": "node integrations/deepseek-harness/setup.mjs",
+      "clientPackage": "@deepseek-ai/dsh-mcp-manager",
+      "targetRuntime": "0.2.2-rc.5",
       "tools": [
-        "mcp__music__analyze_music",
-        "mcp__music__music_analyzer_health",
-        "mcp__music__music_analyzer_start"
+        "mcp__music-hear__analyze_music",
+        "mcp__music-hear__music_analyzer_health",
+        "mcp__music-hear__music_analyzer_start"
       ],
-      "notes": "dsh 只桥接 MCP Tools；桌面版 profile 由 Electron 应用管理，需要先在插件管理器中安装匹配版本的 dsh-mcp-client，再运行 setup.mjs --profile desktop --no-client-install。"
+      "notes": "dsh 0.2.2-rc.5 内置 @deepseek-ai/dsh-mcp-manager。通过 Settings → MCP 管理写入 config.servers，不要修改 cordis.patch.yml；setup.mjs 只生成管理器配置片段。"
     },
     {
       "id": "trae",

@@ -82,6 +82,7 @@ def analyze(content: bytes, filename: str) -> str:
     payload = {
         "audioBase64": base64.b64encode(content).decode("ascii"),
         "filename": filename,
+        "asr": True,
     }
     with httpx.Client(timeout=180, follow_redirects=True) as http:
         response = http.post(ENDPOINT, json=payload)

@@ -34,6 +34,7 @@ var (
 type analyzeRequest struct {
 	AudioBase64 string `json:"audioBase64"`
 	Filename    string `json:"filename"`
+	ASR         bool   `json:"asr"`
 }
 
 type analyzeResponse struct {
@@ -100,6 +101,7 @@ func analyzeAudio(audio []byte) (string, error) {
 	payload, err := json.Marshal(analyzeRequest{
 		AudioBase64: base64.StdEncoding.EncodeToString(audio),
 		Filename:    "audio.mp3",
+		ASR:         true,
 	})
 	if err != nil {
 		return "", err

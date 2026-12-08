@@ -66,6 +66,7 @@ object MusicHearPlugin : KotlinPlugin(
             val payload = JSONObject()
                 .put("audioBase64", Base64.getEncoder().encodeToString(audio))
                 .put("filename", "audio.mp3")
+                .put("asr", true)
 
             val request = HttpRequest.newBuilder(URI.create(endpoint))
                 .header("Content-Type", "application/json")

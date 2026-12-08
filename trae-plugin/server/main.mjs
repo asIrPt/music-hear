@@ -10,7 +10,7 @@ const TOOLS = [
   {
     name: 'analyze_music',
     description:
-      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。支持 WAV、SILK、MP3、OGG、FLAC 等。',
+      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时可调用本地 ASR 自动识别歌词。支持 WAV、SILK、MP3、OGG、FLAC 等。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -21,6 +21,14 @@ const TOOLS = [
         lrc_path: {
           type: 'string',
           description: '可选，LRC 歌词文件的绝对路径',
+        },
+        asr: {
+          type: 'boolean',
+          description: '没有 LRC 时是否调用本地 ASR 识别歌词，默认 true',
+        },
+        asr_url: {
+          type: 'string',
+          description: '可选，ASR 服务地址，默认 http://127.0.0.1:8790/transcribe',
         },
       },
       required: ['file_path'],
@@ -56,7 +64,7 @@ async function callTool(name, args) {
   }
   if (name === 'analyze_music') {
     try {
-      const data = await analyzeMusic(args && args.file_path, args && args.lrc_path);
+      const data = await analyzeMusic(args && args.file_path, args && args.lrc_path, args && args.asr, args && args.asr_url);
       return textResult(`${data.text}\n\n${JSON.stringify(data.result, null, 2)}`);
     } catch (err) {
       return errorResult(`分析失败：${err && err.message ? err.message : err}`);

@@ -8,7 +8,7 @@ import { analyzeBuffer, buildSummary, hasFfmpeg } from './analyze-core.mjs';
 const VERSION = '0.1.2';
 const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
-export async function analyzeMusic(filePath, lrcPath) {
+export async function analyzeMusic(filePath, lrcPath, asr = true, asrUrl) {
   if (!filePath || typeof filePath !== 'string') throw new Error('缺少 file_path');
 
   const absolute = path.resolve(filePath);
@@ -27,12 +27,14 @@ export async function analyzeMusic(filePath, lrcPath) {
     });
   }
 
-  const { analysis, alignment } = await analyzeBuffer({
+  const { analysis, alignment, asr: asrResult } = await analyzeBuffer({
     buffer,
     filename: path.basename(absolute),
     lrc,
+    asr: asr !== false,
+    asrUrl,
   });
-  return buildSummary(analysis, alignment, path.basename(absolute));
+  return buildSummary(analysis, alignment, path.basename(absolute), asrResult);
 }
 
 export async function healthInfo() {

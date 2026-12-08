@@ -34,6 +34,7 @@ music-hear/
 ├─ VERSION                  # 仓库版本（0.1.2）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
+   ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
    ├─ deepseek-harness/     # DeepSeek Harness MCP 插件
    ├─ koishi/               # Koishi 插件
    ├─ yunzai/               # Yunzai / Miao-Yunzai 插件
@@ -108,41 +109,50 @@ curl.exe http://127.0.0.1:8787/health
 
 镜像内置 ffmpeg 和 `silk-wasm`，MP3 / OGG / WAV / SILK 都可以直接分析。
 
+### 本地 ASR + 歌词对齐
+
+```powershell
+node integrations/asr/setup.mjs --start
+```
+
+安装器会创建 Python venv、安装 Vosk、下载中文小模型（约 42MB，放在 `~/.cache/music-hear/asr/`），然后在 `http://127.0.0.1:8790` 启动 ASR 服务。
+
+- `GET /health`：检查模型与服务
+- `POST /transcribe`：音频 Base64 → 带时间戳的识别段落
+
+分析服务默认读取 `ASR_URL=http://127.0.0.1:8790/transcribe`。所有 bot 和 MCP 插件默认发送 `asr: true`：没有 LRC 时自动识别歌词，并按句对齐旋律、和弦和响度。
+
+> Vosk 是轻量离线语音模型，对唱歌的识别误差较大，结果只适合做参考或生成初稿；需要更高准确率可以替换成 Whisper / FunASR。
+
 ### DeepSeek Harness（dsh）插件
 
-`integrations/deepseek-harness` 是一个标准 MCP server，通过 dsh 官方的 `@deepseek-ai/dsh-mcp-client` 接入。安装：
+目标运行时：**dsh 0.2.2-rc.5**。该版本内置 `@deepseek-ai/dsh-mcp-manager`，MCP 服务器通过 Settings → MCP 管理 的 `config.servers` 配置，**不要修改 `cordis.patch.yml`**。
 
 ```powershell
 cd integrations/deepseek-harness
 npm install
-node setup.mjs --profile web
+node setup.mjs
 ```
 
-`setup.mjs` 会：
+`setup.mjs` 会打印 `music-hear` 的 MCP 管理器配置（`transport / command / args / env / enabled`），也可以通过 `--out mcp-music-hear.json` 导出 JSON。
 
-- 自动安装与当前 dsh 版本匹配的 `@deepseek-ai/dsh-mcp-client`
-- 在 `~/.dsh/profiles/web/cordis.patch.yml` 追加 `mcp-music-hear` 配置
-- 输出 dsh 中可用的工具名
+在 dsh 中打开 **Settings → MCP 管理**，添加服务器：
 
-可用工具：
-
-| 工具 | 作用 |
+| 字段 | 值 |
 |---|---|
-| `mcp__music__analyze_music` | 分析本地音频，参数 `file_path`、可选 `lrc_path` |
-| `mcp__music__music_analyzer_health` | 检查分析服务 |
-| `mcp__music__music_analyzer_start` | 在本机后台启动分析服务 |
+| 名称 | `music-hear` |
+| transport | `stdio` |
+| command | `node` |
+| args | `<仓库绝对路径>/integrations/deepseek-harness/server.mjs` |
+| env | `MUSIC_ANALYZER_URL`、`ASR_URL` |
 
-然后在 dsh 里直接说：
+工具名形如：
 
-> 用 `mcp__music__analyze_music` 分析 `D:/music/song.mp3`，顺便看看情感。
+- `mcp__music-hear__analyze_music`
+- `mcp__music-hear__music_analyzer_health`
+- `mcp__music-hear__music_analyzer_start`
 
-如果分析服务未启动，先调用 `mcp__music__music_analyzer_start`，或运行 `docker compose up -d`。
-
-桌面版 dsh 的 profile 由 Electron 应用管理，CLI 不能直接安装插件。请先在 dsh 插件管理器中安装与 dsh 版本匹配的 `@deepseek-ai/dsh-mcp-client`，然后执行：
-
-```powershell
-node setup.mjs --profile desktop --no-client-install
-```
+`analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`。没有 LRC 时会自动调用 ASR 生成歌词并对齐。
 
 ### Trae IDE 插件
 
@@ -164,8 +174,10 @@ node trae-plugin/setup.mjs
 
 工具：
 
-- `analyze_music`：参数 `file_path`，可选 `lrc_path`
+- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`（默认 true）、`asr_url`
 - `music_analyzer_health`：检查 ffmpeg / Node 状态
+
+ASR 服务启动后，插件会在没有 LRC 时自动识别歌词并逐句对齐；未启动时仍会返回音乐分析，只是没有歌词。
 
 Trae 可能会给工具名加 server 前缀，例如 `music-hear_analyze_music`。
 
@@ -375,7 +387,7 @@ await rt.startMicrophone();
 
 ## Bot 适配
 
-所有适配器都只负责「接收音频 → 调用 HTTP 服务 → 回复文本」，因此需要先启动 `integrations/server`。
+所有适配器都只负责「接收音频 → 调用 HTTP 服务 → 回复文本」，因此需要先启动 `integrations/server`。所有 bot 默认发送 `asr: true`：没有 LRC 时会尝试调用本地 ASR 生成歌词；ASR 未启动则自动退回纯音乐分析。
 
 优先使用上面的 `scripts/install.mjs` 自动安装；下面的手动步骤用于排查、定制或安装器不覆盖的情况。
 
@@ -576,6 +588,7 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 - `package.json`（分析内核）：0.1.2
 - `integrations/server/package.json`：0.1.2
+- `integrations/asr`：0.1.2
 - Koishi / Discord / Telegram / WeChat 适配器：0.1.2
 - Mirai 插件描述：0.1.2
 - `integrations/deepseek-harness`：0.1.2

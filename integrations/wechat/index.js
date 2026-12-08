@@ -96,6 +96,7 @@ async function analyze(buffer, filename) {
     body: JSON.stringify({
       audioBase64: buffer.toString('base64'),
       filename,
+      asr: true,
     }),
   });
   const data = await response.json();

@@ -90,13 +90,15 @@ const server = http.createServer(async (req, res) => {
     if (!audio.length) throw new Error('音频数据为空');
     if (audio.length > MAX_AUDIO) throw new Error('音频过大（上限 40MB）');
 
-    const { analysis, alignment } = await analyzeBuffer({
+    const { analysis, alignment, asr } = await analyzeBuffer({
       buffer: audio,
       filename: payload.filename || 'audio.bin',
       lrc: payload.lrc || '',
+      asr: payload.asr === true,
+      asrUrl: payload.asrUrl,
       options: payload.options || {},
     });
-    const summary = buildSummary(analysis, alignment, payload.filename || 'audio');
+    const summary = buildSummary(analysis, alignment, payload.filename || 'audio', asr);
     send(res, 200, { ok: true, text: summary.text, result: summary.result });
   } catch (err) {
     console.error('[analyze]', err);

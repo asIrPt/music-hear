@@ -2,7 +2,10 @@
   "mcpServers": {
     "music-hear": {
       "command": "node",
-      "args": ["<ABSOLUTE_PATH_TO_REPO>/trae-plugin/server/main.mjs"]
+      "args": ["<ABSOLUTE_PATH_TO_REPO>/trae-plugin/server/main.mjs"],
+      "env": {
+        "ASR_URL": "http://127.0.0.1:8790/transcribe"
+      }
     }
   }
 }

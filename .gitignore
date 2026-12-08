@@ -6,6 +6,7 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+integrations/asr/models/
 
 # 环境变量与密钥
 .env

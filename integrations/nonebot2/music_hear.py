@@ -83,6 +83,7 @@ async def handle_analyze(matcher: Matcher, event: MessageEvent, args: Message = 
             payload = {
                 "audioBase64": base64.b64encode(audio_response.content).decode("ascii"),
                 "filename": filename,
+                "asr": True,
             }
             response = await client.post(ENDPOINT, json=payload)
             response.raise_for_status()

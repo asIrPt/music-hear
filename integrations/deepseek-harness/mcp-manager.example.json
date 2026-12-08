@@ -1,0 +1,12 @@
+{
+  "music-hear": {
+    "transport": "stdio",
+    "command": "node",
+    "args": ["<ABSOLUTE_PATH_TO_REPO>/integrations/deepseek-harness/server.mjs"],
+    "env": {
+      "MUSIC_ANALYZER_URL": "http://127.0.0.1:8787/analyze",
+      "ASR_URL": "http://127.0.0.1:8790/transcribe"
+    },
+    "enabled": true
+  }
+}

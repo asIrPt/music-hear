@@ -65,6 +65,7 @@ async function callAnalyzer(ctx, endpoint, buffer, filename) {
   const payload = {
     audioBase64: buffer.toString('base64'),
     filename,
+    asr: true,
   };
 
   if (ctx.http && typeof ctx.http.post === 'function') {

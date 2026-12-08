@@ -42,6 +42,7 @@ async def _analyze(content: bytes, filename: str) -> str:
     payload = {
         "audioBase64": base64.b64encode(content).decode("ascii"),
         "filename": filename,
+        "asr": True,
     }
     async with httpx.AsyncClient(timeout=180) as client:
         response = await client.post(ENDPOINT, json=payload)

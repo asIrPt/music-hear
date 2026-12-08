@@ -36,31 +36,45 @@
 | `feishu` | 飞书 / Lark | 独立应用 |
 | `wechat` | 微信（Wechaty） | 独立应用 |
 
+### 本地 ASR（歌词识别）
+
+如果用户需要“自动识别歌词”，先安装并启动 Vosk ASR：
+
+```bash
+node integrations/asr/setup.mjs --start
+```
+
+服务监听 `http://127.0.0.1:8790`，分析服务默认 `ASR_URL` 指向它。所有 bot 与 MCP 工具默认发送 `asr: true`；ASR 不可用时会退回纯音乐分析，不会让分析失败。
+
+Vosk 对唱歌的识别误差较大，结果只作参考。
+
 ### DeepSeek Harness（dsh）
 
-如果用户要求的是 DeepSeek Harness 插件，不要走 `scripts/install.mjs`，改用：
+目标运行时：**dsh 0.2.2-rc.5**，内置 `@deepseek-ai/dsh-mcp-manager`。
 
 ```bash
 cd integrations/deepseek-harness
 npm install
-node setup.mjs --profile web
+node setup.mjs
 ```
 
-`setup.mjs` 会安装与当前 dsh 版本匹配的 `@deepseek-ai/dsh-mcp-client`，并把 `mcp-music-hear` 条目追加到 profile 的 `cordis.patch.yml`。
+`setup.mjs` 只生成 MCP 管理器配置（`config.servers`），**不要修改 `cordis.patch.yml`**。
 
-dsh 只桥接 MCP 的 Tools 能力，暴露的工具名是：
+让用户在 dsh 的 **Settings → MCP 管理** 中添加服务器：
 
-- `mcp__music__analyze_music`（参数：`file_path`，可选 `lrc_path`）
-- `mcp__music__music_analyzer_health`
-- `mcp__music__music_analyzer_start`（参数：可选 `port`）
+- 名称：`music-hear`
+- transport：`stdio`
+- command：`node`
+- args：`<仓库绝对路径>/integrations/deepseek-harness/server.mjs`
+- env：`MUSIC_ANALYZER_URL`、`ASR_URL`
 
-如果分析服务不可用，先调用 `mcp__music__music_analyzer_start`，再调用 `analyze_music`。
+工具名：
 
-桌面版 profile 由 Electron 应用管理，不能直接用 `dsh plugin` 安装。让用户在 dsh 插件管理器中安装匹配版本的 `@deepseek-ai/dsh-mcp-client`，然后执行：
+- `mcp__music-hear__analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr`、`asr_url`）
+- `mcp__music-hear__music_analyzer_health`
+- `mcp__music-hear__music_analyzer_start`（参数：可选 `port`）
 
-```bash
-node setup.mjs --profile desktop --no-client-install
-```
+`analyze_music` 的 `asr` 默认 true；没有 LRC 时会调用 ASR 生成歌词并对齐。
 
 ### Trae IDE 插件
 
@@ -74,10 +88,10 @@ node trae-plugin/setup.mjs
 
 工具名（可能带 Trae 的 server 前缀）：
 
-- `analyze_music`（参数：`file_path`，可选 `lrc_path`）
+- `analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr` 默认 true、`asr_url`）
 - `music_analyzer_health`
 
-这个插件是自包含的，直接分析本地文件，不依赖 HTTP 服务。WAV/SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机 ffmpeg。
+这个插件是自包含的，直接分析本地文件，不依赖 HTTP 分析服务；ASR 服务启动后会额外生成歌词。WAV/SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机 ffmpeg。
 
 如果 `.trae/mcp.json` 是只读的，把生成的配置交给用户，让其在 Trae 的 MCP 设置中手动添加：
 

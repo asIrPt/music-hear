@@ -1,26 +1,23 @@
 #!/usr/bin/env node
 /**
- * 把 music-hear 注册为 DeepSeek Harness (dsh) 的 MCP 插件。
+ * 为 DeepSeek Harness 0.2.2-rc.5 生成 MCP 管理器配置。
+ *
+ * 这个版本内置 @deepseek-ai/dsh-mcp-manager，MCP 服务器通过
+ * Settings → MCP 管理 的 config.servers 配置，不修改 cordis.patch.yml。
  *
  * 用法：
- *   node setup.mjs --profile desktop
- *   node setup.mjs --profile web --endpoint http://127.0.0.1:8787/analyze
- *   node setup.mjs --patch C:\path\to\cordis.patch.yml
- *
- * 行为：
- *   1. 安装 MCP server 依赖（@modelcontextprotocol/sdk、zod）
- *   2. 在 profile 的 cordis.patch.yml 中追加 @deepseek-ai/dsh-mcp-client 条目
- *   3. 如 profile 中缺少 dsh-mcp-client，尝试用 dsh plugin add 安装
+ *   node setup.mjs
+ *   node setup.mjs --out mcp-music-hear.json
+ *   node setup.mjs --endpoint http://127.0.0.1:8787/analyze
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(HERE, 'server.mjs').replace(/\\/g, '/');
-const PACKAGE_VERSION = '0.1.2';
+const VERSION = '0.1.2';
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -31,7 +28,7 @@ function parseArgs(argv) {
       continue;
     }
     const key = item.slice(2);
-    if (['dry-run', 'no-client-install', 'help'].includes(key)) args[key] = true;
+    if (['print', 'help'].includes(key)) args[key] = true;
     else args[key] = argv[++i];
   }
   return args;
@@ -41,184 +38,95 @@ function printJson(value) {
   console.log(JSON.stringify(value, null, 2));
 }
 
-function fail(message) {
-  printJson({ ok: false, error: message });
-  process.exit(1);
-}
-
-function printHelp() {
-  console.log(`music-hear DeepSeek Harness 插件安装器 v${PACKAGE_VERSION}
-
-用法：
-  node setup.mjs [--profile desktop|web] [--patch <cordis.patch.yml>]
-                 [--endpoint <url>] [--dry-run] [--no-client-install]
-
-选项：
-  --profile <name>         dsh profile，默认 desktop
-  --patch <path>           直接指定要修改的 patch 文件（优先于 --profile）
-  --endpoint <url>         分析服务地址，默认 http://127.0.0.1:8787/analyze
-  --dry-run                只打印将写入的 YAML，不修改文件
-  --no-client-install      不自动安装 @deepseek-ai/dsh-mcp-client
-  --help                   显示帮助
-`);
-}
-
 const args = parseArgs(process.argv.slice(2));
 if (args.help) {
-  printHelp();
+  console.log(`DeepSeek Harness MCP 管理器配置生成器
+
+目标：dsh 0.2.2-rc.5（内置 @deepseek-ai/dsh-mcp-manager）
+
+用法：
+  node setup.mjs [--out <json>] [--endpoint <url>] [--asr-url <url>]
+
+默认只打印配置；--out 会把 servers.music-hear 条目写入 JSON 文件，便于导入。
+不要修改 cordis.patch.yml。
+`);
   process.exit(0);
 }
 
-const dshHome = path.join(os.homedir(), '.dsh');
-const profile = args.profile || 'desktop';
-const profileDir = path.join(dshHome, 'profiles', profile);
-const patchPath = args.patch
-  ? path.resolve(args.patch)
-  : path.join(profileDir, 'cordis.patch.yml');
 const endpoint = args.endpoint || 'http://127.0.0.1:8787/analyze';
+const asrUrl = args['asr-url'] || 'http://127.0.0.1:8790/transcribe';
 
-if (!fs.existsSync(SERVER_PATH)) fail(`MCP server 不存在：${SERVER_PATH}`);
-if (!args.patch && !fs.existsSync(profileDir)) {
-  fail(`dsh profile 不存在：${profileDir}。请先用 dsh --profile ${profile} 初始化，或使用 --patch`);
-}
+const entry = {
+  transport: 'stdio',
+  command: 'node',
+  args: [SERVER_PATH],
+  env: {
+    MUSIC_ANALYZER_URL: endpoint,
+    ASR_URL: asrUrl,
+  },
+  enabled: true,
+};
 
-const yamlBlock = `- insert:
-    - id: mcp-music-hear
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: music
-        transport: stdio
-        command: node
-        args:
-          - "${SERVER_PATH.replace(/"/g, '\\"')}"
-        env:
-          MUSIC_ANALYZER_URL: "${endpoint.replace(/"/g, '\\"')}"
+const yaml = `mcp:
+  servers:
+    music-hear:
+      transport: stdio
+      command: node
+      args:
+        - "${SERVER_PATH}"
+      env:
+        MUSIC_ANALYZER_URL: "${endpoint}"
+        ASR_URL: "${asrUrl}"
+      enabled: true
 `;
 
-if (args['dry-run']) {
-  printJson({
-    ok: true,
-    dryRun: true,
-    version: PACKAGE_VERSION,
-    profile,
-    patch: patchPath,
-    server: SERVER_PATH,
-    endpoint,
-    yaml: yamlBlock,
-  });
-  process.exit(0);
-}
-
-function run(command, commandArgs, cwd) {
-  const name = process.platform === 'win32' && command === 'npm' ? 'npm.cmd' : command;
-  const result = spawnSync(name, commandArgs, { cwd, stdio: 'inherit' });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`${command} 退出码 ${result.status}`);
-}
-
-function getDshVersion() {
-  const dshCmd = process.platform === 'win32' ? 'dsh.cmd' : 'dsh';
-  const result = spawnSync(dshCmd, ['--version'], {
-    encoding: 'utf8',
-    shell: process.platform === 'win32',
-  });
-  if (result.status !== 0) return null;
-  return (result.stdout || '').trim().split(/\s+/)[0] || null;
-}
-
-function ensureMcpDeps() {
-  const marker = path.join(HERE, 'node_modules', '@modelcontextprotocol', 'sdk');
-  if (fs.existsSync(marker)) return false;
-  run('npm', ['install', '--no-audit', '--no-fund'], HERE);
-  return true;
-}
-
-function ensureClient() {
-  const clientPath = path.join(profileDir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client');
-  const dshVersion = getDshVersion();
-  const spec = dshVersion
-    ? `@deepseek-ai/dsh-mcp-client@${dshVersion}`
-    : '@deepseek-ai/dsh-mcp-client';
-
-  if (fs.existsSync(clientPath)) {
-    return { installed: false, existing: true, skipped: false, spec, dshVersion };
-  }
-  if (args['no-client-install']) {
-    return { installed: false, existing: false, skipped: true, spec, dshVersion };
-  }
-
-  const dshCmd = process.platform === 'win32' ? 'dsh.cmd' : 'dsh';
-  const result = spawnSync(
-    dshCmd,
-    ['plugin', '--profile', profile, 'add', spec],
-    { stdio: 'inherit', shell: process.platform === 'win32' },
-  );
-  if (result.error || result.status !== 0) {
-    if (profile === 'desktop') {
-      throw new Error(
-        `desktop profile 由 Electron 应用管理，无法通过 CLI 安装 ${spec}。请在 dsh 插件管理器中安装它，然后重新运行：node setup.mjs --profile desktop --no-client-install`,
-      );
-    }
-    throw new Error(
-      `安装 ${spec} 失败，请手动运行：dsh plugin --profile ${profile} add ${spec}`,
-    );
-  }
-  return { installed: true, existing: false, skipped: false, spec, dshVersion };
-}
-
-function appendPatch() {
-  fs.mkdirSync(path.dirname(patchPath), { recursive: true });
-  const existing = fs.existsSync(patchPath) ? fs.readFileSync(patchPath, 'utf8') : '';
-  if (existing.includes('mcp-music-hear') || existing.includes('serverName: music')) {
-    return { added: false, reason: '已经存在 mcp-music-hear 配置' };
-  }
-
-  if (existing) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    fs.copyFileSync(patchPath, `${patchPath}.bak-${stamp}`);
-  }
-
-  const prefix = existing && !existing.endsWith('\n') ? '\n' : '';
-  fs.writeFileSync(patchPath, `${existing}${prefix}${yamlBlock}`, 'utf8');
-  return { added: true };
-}
+const config = { 'music-hear': entry };
 
 try {
-  const installedDeps = ensureMcpDeps();
-  const client = ensureClient();
-  const patchResult = appendPatch();
+  const marker = path.join(HERE, 'node_modules', '@modelcontextprotocol', 'sdk');
+  let depsInstalled = false;
+  if (!fs.existsSync(marker)) {
+    const result = spawnSync(
+      process.platform === 'win32' ? 'npm.cmd' : 'npm',
+      ['install', '--no-audit', '--no-fund'],
+      { cwd: HERE, stdio: 'inherit' },
+    );
+    if (result.error || result.status !== 0) {
+      throw new Error('安装 MCP server 依赖失败，请在 integrations/deepseek-harness 运行 npm install');
+    }
+    depsInstalled = true;
+  }
 
-  const nextSteps = [
-    '重启 dsh（或等待 patch 热重载）',
-    '让 dsh 分析音频：调用 mcp__music__analyze_music，参数 file_path 为音频绝对路径',
-    '如果分析服务未启动，先调用 mcp__music__music_analyzer_start',
-  ];
-  if (client.skipped) {
-    nextSteps.unshift(`请先安装 ${client.spec}，再重启 dsh`);
+  if (args.out) {
+    fs.writeFileSync(path.resolve(args.out), `${JSON.stringify(config, null, 2)}\n`, 'utf8');
   }
 
   printJson({
     ok: true,
-    version: PACKAGE_VERSION,
-    profile,
-    patch: patchPath,
+    version: VERSION,
+    target: 'dsh 0.2.2-rc.5',
+    manager: '@deepseek-ai/dsh-mcp-manager',
     server: SERVER_PATH,
     endpoint,
-    dshVersion: client.dshVersion,
-    clientSpec: client.spec,
-    dependenciesInstalled: installedDeps,
-    clientInstalled: client.installed,
-    clientExisting: client.existing,
-    clientSkipped: client.skipped,
-    patchUpdated: patchResult.added,
-    patchNote: patchResult.reason || null,
-    toolNames: [
-      'mcp__music__analyze_music',
-      'mcp__music__music_analyzer_health',
-      'mcp__music__music_analyzer_start',
+    asrUrl,
+    dependenciesInstalled: depsInstalled,
+    out: args.out ? path.resolve(args.out) : null,
+    config,
+    yaml,
+    instructions: [
+      '在 DeepSeek Harness 中打开 Settings → MCP 管理',
+      '添加服务器，名称填 music-hear，传输方式选 stdio',
+      '按上面的 yaml 填写 command/args/env（或导入 --out 生成的 JSON）',
+      '不要修改 cordis.patch.yml',
+      '保存后新开对话，工具名形如 mcp__music-hear__analyze_music',
     ],
-    nextSteps,
+    toolNames: [
+      'mcp__music-hear__analyze_music',
+      'mcp__music-hear__music_analyzer_health',
+      'mcp__music-hear__music_analyzer_start',
+    ],
   });
 } catch (err) {
-  fail(err && err.message ? err.message : String(err));
+  printJson({ ok: false, error: err && err.message ? err.message : String(err) });
+  process.exit(1);
 }

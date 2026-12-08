@@ -27,6 +27,7 @@ const { decode: decodeSilk, isSilk } = silkWasm;
 const execFileAsync = promisify(execFile);
 
 const DEFAULT_FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
+const DEFAULT_ASR_URL = process.env.ASR_URL || 'http://127.0.0.1:8790/transcribe';
 
 /** 检查 ffmpeg 是否可用 */
 export async function hasFfmpeg(ffmpegPath = DEFAULT_FFMPEG) {
@@ -159,15 +160,61 @@ async function decodeWithFfmpeg(inputPath, ffmpegPath = DEFAULT_FFMPEG) {
   }
 }
 
+async function transcribeAudio(buffer, filename, asrUrl = DEFAULT_ASR_URL) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 300000);
+  try {
+    const response = await fetch(asrUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        audioBase64: buffer.toString('base64'),
+        filename,
+      }),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || 'ASR 服务返回异常');
+    return data;
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error('ASR 超时（300 秒）');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function segmentsToLRC(segments) {
+  return segments
+    .map((segment) => {
+      const start = Math.max(0, Number(segment.start) || 0);
+      const minutes = Math.floor(start / 60);
+      const seconds = (start % 60).toFixed(2).padStart(5, '0');
+      const text = String(segment.text || '').trim();
+      return text ? `[${String(minutes).padStart(2, '0')}:${seconds}]${text}` : '';
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
 /**
  * 分析一段音频 Buffer。
  * @param {object} input
  * @param {Buffer} input.buffer
  * @param {string} [input.filename] 用于判断扩展名
  * @param {string} [input.lrc] 可选 LRC 文本
+ * @param {boolean} [input.asr] 无 LRC 时是否调用 ASR 生成歌词
+ * @param {string} [input.asrUrl] ASR 服务地址
  * @param {object} [input.options] 分析参数（frameSize/hopSize/minFrequency/maxFrequency）
  */
-export async function analyzeBuffer({ buffer, filename = 'audio.bin', lrc = '', options = {} }) {
+export async function analyzeBuffer({
+  buffer,
+  filename = 'audio.bin',
+  lrc = '',
+  asr = false,
+  asrUrl = DEFAULT_ASR_URL,
+  options = {},
+}) {
   if (!buffer || !buffer.length) throw new Error('音频为空');
 
   const ext = (path.extname(filename) || '.bin').replace(/[^.\w]/g, '').slice(0, 10) || '.bin';
@@ -193,8 +240,23 @@ export async function analyzeBuffer({ buffer, filename = 'audio.bin', lrc = '', 
     }
 
     const analysis = analyzeChannelData(decoded.pcm, decoded.sampleRate, analysisOptions);
-    const alignment = lrc && String(lrc).trim() ? alignLyrics(analysis, parseLRC(lrc)) : null;
-    return { analysis, alignment };
+    let alignment = lrc && String(lrc).trim() ? alignLyrics(analysis, parseLRC(lrc)) : null;
+    let asrResult = null;
+
+    if (!alignment && asr) {
+      try {
+        asrResult = await transcribeAudio(buffer, filename, asrUrl);
+        if (Array.isArray(asrResult.segments) && asrResult.segments.length) {
+          const lrcText = segmentsToLRC(asrResult.segments);
+          alignment = alignLyrics(analysis, parseLRC(lrcText));
+          if (alignment) alignment.source = 'asr';
+        }
+      } catch (err) {
+        asrResult = { error: err && err.message ? err.message : String(err) };
+      }
+    }
+
+    return { analysis, alignment, asr: asrResult };
   } finally {
     await unlink(inputPath).catch(() => {});
   }
@@ -229,9 +291,12 @@ function buildText(result) {
     `情感：${result.emotion.primary}（愉悦 ${d.valence} / 唤醒 ${d.arousal} / 紧张 ${d.tension} / 温暖 ${d.warmth}）`,
   );
   if (result.lyrics) {
+    const source = result.lyrics.source === 'asr' ? 'ASR 识别' : 'LRC';
     lines.push(
-      `歌词：${result.lyrics.lineCount} 句，${Math.round(result.lyrics.matchedLineRatio * 100)}% 匹配到旋律`,
+      `歌词：${source}，${result.lyrics.lineCount} 句，${Math.round(result.lyrics.matchedLineRatio * 100)}% 匹配到旋律`,
     );
+  } else if (result.asr && result.asr.error) {
+    lines.push(`歌词：ASR 不可用（${result.asr.error}）`);
   }
   return lines.join('\n');
 }
@@ -239,7 +304,7 @@ function buildText(result) {
 /**
  * 把完整分析结果压缩成适合 bot/LLM 使用的 JSON。
  */
-export function buildSummary(analysis, alignment, filename = 'audio') {
+export function buildSummary(analysis, alignment, filename = 'audio', asr = null) {
   const num = (value, digits = 3) => (Number.isFinite(value) ? Number(value.toFixed(digits)) : null);
   const p = analysis.pitch;
   const t = analysis.timbre;
@@ -338,6 +403,7 @@ export function buildSummary(analysis, alignment, filename = 'audio') {
     },
     lyrics: alignment
       ? {
+          source: alignment.source || 'lrc',
           title: alignment.meta.ti || null,
           artist: alignment.meta.ar || null,
           lineCount: alignment.lineCount,
@@ -354,6 +420,16 @@ export function buildSummary(analysis, alignment, filename = 'audio') {
             loudnessDb: num(line.loudnessDb, 1),
             noteSequence: line.noteSequence,
           })),
+        }
+      : null,
+    asr: asr
+      ? {
+          backend: asr.backend || null,
+          model: asr.model || null,
+          language: asr.language || null,
+          segmentCount: Array.isArray(asr.segments) ? asr.segments.length : 0,
+          text: asr.text || '',
+          error: asr.error || null,
         }
       : null,
   };

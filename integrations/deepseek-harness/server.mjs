@@ -1,7 +1,7 @@
 /**
  * DeepSeek Harness (dsh) MCP server for music-hear.
  *
- * 通过 @deepseek-ai/dsh-mcp-client 以 stdio 方式接入 dsh。
+ * 通过 DeepSeek Harness 0.2.2-rc.5 内置的 @deepseek-ai/dsh-mcp-manager 以 stdio 方式接入。
  * 工具：
  *   analyze_music          分析本地音频文件（可带 LRC）
  *   music_analyzer_health  检查分析服务
@@ -53,7 +53,7 @@ async function fetchHealth(endpoint, timeoutMs = 2500) {
   }
 }
 
-async function analyzeFile(filePath, lrcPath, endpoint) {
+async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl) {
   const absolute = path.resolve(filePath);
   const stat = await fs.stat(absolute).catch(() => null);
   if (!stat || !stat.isFile()) throw new Error(`音频文件不存在：${absolute}`);
@@ -79,7 +79,7 @@ async function analyzeFile(filePath, lrcPath, endpoint) {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 180000);
+  const timer = setTimeout(() => controller.abort(), 300000);
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -89,13 +89,15 @@ async function analyzeFile(filePath, lrcPath, endpoint) {
         audioBase64: buffer.toString('base64'),
         filename: path.basename(absolute),
         lrc,
+        asr: asr !== false,
+        asrUrl,
       }),
     });
     const data = await response.json();
     if (!data.ok) throw new Error(data.error || '分析服务返回异常');
     return data;
   } catch (err) {
-    if (err && err.name === 'AbortError') throw new Error('分析超时（180 秒）');
+    if (err && err.name === 'AbortError') throw new Error('分析超时（300 秒）');
     throw err;
   } finally {
     clearTimeout(timer);
@@ -184,16 +186,18 @@ server.registerTool(
   {
     title: '分析音乐',
     description:
-      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。支持 WAV、SILK、MP3、OGG 等。',
+      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时可调用本地 ASR 自动识别歌词并对齐。支持 WAV、SILK、MP3、OGG 等。',
     inputSchema: {
       file_path: z.string().describe('音频文件的绝对路径，例如 D:/music/song.mp3'),
       lrc_path: z.string().optional().describe('可选，LRC 歌词文件的绝对路径'),
       endpoint: z.string().optional().describe('可选，分析服务地址'),
+      asr: z.boolean().optional().describe('没有 LRC 时是否调用 ASR 识别歌词，默认 true'),
+      asr_url: z.string().optional().describe('可选，ASR 服务地址，默认 http://127.0.0.1:8790/transcribe'),
     },
   },
-  async ({ file_path, lrc_path, endpoint }) => {
+  async ({ file_path, lrc_path, endpoint, asr, asr_url }) => {
     try {
-      const data = await analyzeFile(file_path, lrc_path, endpoint);
+      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url);
       return textResult(`${data.text}\n\n${JSON.stringify(data.result, null, 2)}`);
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));
