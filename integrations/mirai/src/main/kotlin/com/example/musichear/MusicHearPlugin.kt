@@ -30,7 +30,7 @@ object MusicHearPlugin : KotlinPlugin(
     JvmPluginDescription(
         id = "com.example.musichear",
         name = "music-hear",
-        version = "0.1.0",
+        version = "0.1.1",
     ) {
         author("you")
         info("分析音频的调性、旋律、和声、节奏与情感")

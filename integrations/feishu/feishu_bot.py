@@ -35,7 +35,7 @@ from lark_oapi.api.im.v1 import (
 
 APP_ID = os.getenv("FEISHU_APP_ID", "")
 APP_SECRET = os.getenv("FEISHU_APP_SECRET", "")
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 AUDIO_EXT = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".oga", ".opus", ".aac", ".amr", ".silk")
 

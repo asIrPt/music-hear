@@ -1,0 +1,11 @@
+**/node_modules
+.git
+.screenshots
+.music-hear
+.gradle
+build
+dist
+
+integrations/*
+!integrations/server
+!integrations/server/**

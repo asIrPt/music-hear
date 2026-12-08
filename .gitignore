@@ -18,6 +18,7 @@ build/
 
 # 日志与系统文件
 *.log
+.music-hear/
 .DS_Store
 Thumbs.db
 

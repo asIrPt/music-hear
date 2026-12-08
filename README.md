@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.1.0**
+> 当前版本：**0.1.1**
 
 `music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -25,7 +25,12 @@ music-hear/
 ├─ music-analyzer.js        # 纯 JS 分析内核（浏览器 / Node 均可）
 ├─ index.html               # 浏览器测试台
 ├─ package.json             # 分析内核包定义
-├─ VERSION                  # 仓库版本（0.1.0）
+├─ AGENTS.md                # 给 AI 编码代理的安装说明
+├─ manifest.json            # 机器可读的 bot 安装清单
+├─ scripts/install.mjs      # 一键安装器
+├─ Dockerfile               # 分析服务镜像
+├─ docker-compose.yml       # 一键启动分析服务
+├─ VERSION                  # 仓库版本（0.1.1）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ koishi/               # Koishi 插件
@@ -50,6 +55,56 @@ music-hear/
 | Mirai 适配器 | JDK 17+、Gradle 8+ |
 | ZeroBot 适配器 | Go 1.21+ |
 | 非 WAV/SILK 音频 | ffmpeg |
+
+## 一键安装（AI / 脚本）
+
+如果目标是一个已有的 bot，推荐用安装器完成：
+
+```powershell
+# 先预览
+node scripts/install.mjs --bot nonebot2 --bot-dir C:\mybot\plugins --dry-run
+
+# 确认后执行
+node scripts/install.mjs --bot nonebot2 --bot-dir C:\mybot\plugins
+```
+
+支持的 `--bot`：
+
+| id | 框架 |
+|---|---|
+| `koishi` | Koishi |
+| `yunzai` | Yunzai / Miao-Yunzai |
+| `nonebot2` | NoneBot2 |
+| `qq-official` | QQ 官方机器人（botpy） |
+| `mirai` | Mirai |
+| `zerobot` | ZeroBot |
+| `discordjs` | Discord.js |
+| `telegram` | Telegram（grammY） |
+| `feishu` | 飞书 / Lark |
+| `wechat` | 微信（Wechaty） |
+
+安装器会：
+
+1. 按 `manifest.json` 复制适配器到目标目录
+2. 安装 npm / pip / go / gradle 依赖
+3. 检查分析服务；本机未启动时自动安装服务依赖并后台启动
+4. 写入 `.env.music-hear`（`MUSIC_ANALYZER_URL`）
+5. 输出 JSON，方便 AI 或脚本解析
+
+对 AI 可以只说：
+
+> 把 `asIrPt/music-hear` 安装到我的 NoneBot，插件目录是 `C:\mybot\plugins`。
+
+AI 读取 [AGENTS.md](AGENTS.md) 和 [manifest.json](manifest.json) 后即可按步骤执行。仓库目前是私有，外部 AI 需要只读权限；平台 token 仍需你提供，不会被写入仓库。
+
+### Docker 启动分析服务
+
+```powershell
+docker compose up -d
+curl.exe http://127.0.0.1:8787/health
+```
+
+镜像内置 ffmpeg 和 `silk-wasm`，MP3 / OGG / WAV / SILK 都可以直接分析。
 
 ## 快速开始
 
@@ -82,7 +137,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.1.0","ffmpeg":true}
+{"ok":true,"version":"0.1.1","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -123,7 +178,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.1.0","ffmpeg":true}
+{"ok":true,"version":"0.1.1","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -239,6 +294,8 @@ await rt.startMicrophone();
 ## Bot 适配
 
 所有适配器都只负责「接收音频 → 调用 HTTP 服务 → 回复文本」，因此需要先启动 `integrations/server`。
+
+优先使用上面的 `scripts/install.mjs` 自动安装；下面的手动步骤用于排查、定制或安装器不覆盖的情况。
 
 通用环境变量：
 
@@ -433,12 +490,13 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.1.0**，见根目录 `VERSION`。
+当前仓库版本 **0.1.1**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.1.0
-- `integrations/server/package.json`：0.1.0
-- Koishi / Discord / Telegram / WeChat 适配器：0.1.0
-- Mirai 插件描述：0.1.0
+- `package.json`（分析内核）：0.1.1
+- `integrations/server/package.json`：0.1.1
+- Koishi / Discord / Telegram / WeChat 适配器：0.1.1
+- Mirai 插件描述：0.1.1
+- `manifest.json` / `AGENTS.md`：0.1.1
 
 ## 已知限制
 
