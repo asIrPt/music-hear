@@ -173,6 +173,18 @@
         "mcp__music__music_analyzer_start"
       ],
       "notes": "dsh 只桥接 MCP Tools；桌面版 profile 由 Electron 应用管理，需要先在插件管理器中安装匹配版本的 dsh-mcp-client，再运行 setup.mjs --profile desktop --no-client-install。"
+    },
+    {
+      "id": "trae",
+      "name": "Trae IDE Plugin",
+      "type": "mcp",
+      "source": "trae-plugin",
+      "setup": "node trae-plugin/setup.mjs",
+      "tools": [
+        "analyze_music",
+        "music_analyzer_health"
+      ],
+      "notes": "自包含 Trae 插件，直接分析本地文件，不依赖 HTTP 服务；setup 会写入项目级 .trae/mcp.json 并合并已有 MCP 配置。WAV/SILK 不需要 ffmpeg。"
     }
   ]
 }

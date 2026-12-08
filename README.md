@@ -28,6 +28,7 @@ music-hear/
 ├─ AGENTS.md                # 给 AI 编码代理的安装说明
 ├─ manifest.json            # 机器可读的 bot 安装清单
 ├─ scripts/install.mjs      # 一键安装器
+├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
 ├─ VERSION                  # 仓库版本（0.1.2）
@@ -142,6 +143,50 @@ node setup.mjs --profile web
 ```powershell
 node setup.mjs --profile desktop --no-client-install
 ```
+
+### Trae IDE 插件
+
+`trae-plugin/` 是一个自包含的 Trae MCP 插件：
+
+- `.trae-plugin/plugin.json`：插件清单
+- `.mcp.json`：MCP server 定义
+- `skills/music-hear/SKILL.md`：给 Trae 的使用说明
+- `server/`：内置分析内核、WAV/SILK 解码，无需启动 HTTP 服务
+- `server/vendor/silk-wasm/`：内置 SILK 解码器
+
+在仓库根目录执行：
+
+```powershell
+node trae-plugin/setup.mjs
+```
+
+它会写入 `.trae/mcp.json`（项目级 MCP 配置），已有的其他 MCP server 会保留，并自动备份原文件。然后重启 Trae 或重新加载工作区，新开对话即可使用。
+
+工具：
+
+- `analyze_music`：参数 `file_path`，可选 `lrc_path`
+- `music_analyzer_health`：检查 ffmpeg / Node 状态
+
+Trae 可能会给工具名加 server 前缀，例如 `music-hear_analyze_music`。
+
+如果只想手动配置，在 Trae 的 MCP 设置里添加：
+
+```json
+{
+  "mcpServers": {
+    "music-hear": {
+      "command": "node",
+      "args": ["<仓库绝对路径>/trae-plugin/server/main.mjs"]
+    }
+  }
+}
+```
+
+把这个仓库分享给别人后，对方只需克隆、运行 `node trae-plugin/setup.mjs`，就能在自己的 Trae 里使用。`trae-plugin/` 也可以作为插件包提交到 Trae 插件市场；官方市场发布需要走 Trae 的插件渠道。
+
+修改分析内核或服务端逻辑后，运行 `node trae-plugin/build.mjs` 重新生成 `trae-plugin/server` 下的自包含文件。
+
+> WAV 和 SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机安装 ffmpeg。分析完全本地完成。
 
 ## 快速开始
 
@@ -534,6 +579,7 @@ $env:SILK_SAMPLE_RATE = "16000"
 - Koishi / Discord / Telegram / WeChat 适配器：0.1.2
 - Mirai 插件描述：0.1.2
 - `integrations/deepseek-harness`：0.1.2
+- `trae-plugin`：0.1.2
 - `manifest.json` / `AGENTS.md`：0.1.2
 
 ## 已知限制

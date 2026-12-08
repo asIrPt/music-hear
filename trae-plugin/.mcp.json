@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "music-hear": {
+      "command": "node",
+      "args": ["./server/main.mjs"]
+    }
+  }
+}

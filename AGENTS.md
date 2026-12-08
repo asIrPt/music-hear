@@ -62,6 +62,36 @@ dsh 只桥接 MCP 的 Tools 能力，暴露的工具名是：
 node setup.mjs --profile desktop --no-client-install
 ```
 
+### Trae IDE 插件
+
+如果用户要求“让 Trae 能听音乐”或安装 Trae 插件，使用仓库根目录的 `trae-plugin/`：
+
+```bash
+node trae-plugin/setup.mjs
+```
+
+它会写入项目级 `.trae/mcp.json`，保留已有 MCP server，并备份原文件。之后需要重启 Trae 或重新加载工作区，再新开对话。
+
+工具名（可能带 Trae 的 server 前缀）：
+
+- `analyze_music`（参数：`file_path`，可选 `lrc_path`）
+- `music_analyzer_health`
+
+这个插件是自包含的，直接分析本地文件，不依赖 HTTP 服务。WAV/SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机 ffmpeg。
+
+如果 `.trae/mcp.json` 是只读的，把生成的配置交给用户，让其在 Trae 的 MCP 设置中手动添加：
+
+```json
+{
+  "mcpServers": {
+    "music-hear": {
+      "command": "node",
+      "args": ["<仓库绝对路径>/trae-plugin/server/main.mjs"]
+    }
+  }
+}
+```
+
 如果用户没有说明，先问：
 
 1. 目标是哪个 bot / 框架？

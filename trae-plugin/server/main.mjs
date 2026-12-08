@@ -1,0 +1,156 @@
+/**
+ * 极简 MCP stdio server（无第三方依赖），供 Trae 插件直接调用。
+ * 只实现 Tools：initialize / tools/list / tools/call / ping。
+ */
+import { analyzeMusic, healthInfo } from './analyzer.mjs';
+
+const VERSION = '0.1.2';
+
+const TOOLS = [
+  {
+    name: 'analyze_music',
+    description:
+      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。支持 WAV、SILK、MP3、OGG、FLAC 等。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file_path: {
+          type: 'string',
+          description: '音频文件的绝对路径，例如 D:/music/song.mp3',
+        },
+        lrc_path: {
+          type: 'string',
+          description: '可选，LRC 歌词文件的绝对路径',
+        },
+      },
+      required: ['file_path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'music_analyzer_health',
+    description: '检查音乐分析能力是否可用，返回版本、ffmpeg 状态与 Node 版本。',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+];
+
+function send(message) {
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+function textResult(text) {
+  return { content: [{ type: 'text', text }] };
+}
+
+function errorResult(text) {
+  return { content: [{ type: 'text', text }], isError: true };
+}
+
+async function callTool(name, args) {
+  if (name === 'music_analyzer_health') {
+    return textResult(JSON.stringify(await healthInfo(), null, 2));
+  }
+  if (name === 'analyze_music') {
+    try {
+      const data = await analyzeMusic(args && args.file_path, args && args.lrc_path);
+      return textResult(`${data.text}\n\n${JSON.stringify(data.result, null, 2)}`);
+    } catch (err) {
+      return errorResult(`分析失败：${err && err.message ? err.message : err}`);
+    }
+  }
+  return errorResult(`未知工具：${name}`);
+}
+
+async function handle(message) {
+  if (!message || typeof message !== 'object') return;
+  const { id, method, params } = message;
+  const isNotification = !Object.prototype.hasOwnProperty.call(message, 'id');
+
+  try {
+    if (method === 'initialize') {
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: (params && params.protocolVersion) || '2024-11-05',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'music-hear', version: VERSION },
+          instructions:
+            '当用户要求分析音乐、音频、歌曲的调性、旋律、和声、音色、情感或歌词对齐时，调用 analyze_music。',
+        },
+      });
+      return;
+    }
+
+    if (method === 'tools/list') {
+      send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+      return;
+    }
+
+    if (method === 'tools/call') {
+      const name = params && params.name;
+      const args = (params && params.arguments) || {};
+      const result = await callTool(name, args);
+      send({ jsonrpc: '2.0', id, result });
+      return;
+    }
+
+    if (method === 'ping') {
+      send({ jsonrpc: '2.0', id, result: {} });
+      return;
+    }
+
+    if (method === 'shutdown') {
+      send({ jsonrpc: '2.0', id, result: null });
+      return;
+    }
+
+    if (method === 'exit') {
+      process.exit(0);
+    }
+
+    if (isNotification || (typeof method === 'string' && method.startsWith('notifications/'))) {
+      return;
+    }
+
+    send({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Method not found: ${method}` },
+    });
+  } catch (err) {
+    if (!isNotification) {
+      send({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32603, message: err && err.message ? err.message : String(err) },
+      });
+    }
+  }
+}
+
+let buffer = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf('\n')) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    try {
+      const message = JSON.parse(line);
+      if (Array.isArray(message)) message.forEach(handle);
+      else handle(message);
+    } catch {
+      // 忽略非法行
+    }
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+
+console.error(`music-hear MCP server ready (v${VERSION})`);

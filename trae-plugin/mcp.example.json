@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "music-hear": {
+      "command": "node",
+      "args": ["<ABSOLUTE_PATH_TO_REPO>/trae-plugin/server/main.mjs"]
+    }
+  }
+}
