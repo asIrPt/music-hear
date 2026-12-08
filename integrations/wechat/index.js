@@ -1,5 +1,5 @@
 /**
- * 微信（Wechaty）适配：分析语音/音频的调性、旋律、和声、节奏与情感。
+ * 微信（Wechaty）适配：分析语音/音频/视频的调性、旋律、和声、节奏与情感。
  *
  * 前置：
  *   npm install
@@ -13,7 +13,7 @@
  *
  * 用法：
  *   直接发送语音（自动分析）
- *   或发送「听歌 <音频URL>」
+ *   或发送「听歌 <音频/视频URL>」
  *
  * 注意：微信语音常见 SILK 格式，服务端需要能处理（ffmpeg 通常需额外转换）。
  */
@@ -21,11 +21,11 @@ import * as wechaty from 'wechaty';
 import qrcodeTerminal from 'qrcode-terminal';
 
 const { WechatyBuilder, ScanStatus } = wechaty;
-const MessageType = wechaty.MessageType || { Audio: 2, Attachment: 1 };
+const MessageType = wechaty.MessageType || { Audio: 2, Attachment: 1, Video: 6 };
 
 const ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const AUTO_VOICE = (process.env.WECHAT_AUTO_VOICE || 'true').toLowerCase() !== 'false';
-const AUDIO_EXT = /\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|amr|silk|slk)$/i;
+const MEDIA_EXT = /\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|amr|silk|slk|mp4|m4v|mov|mkv|webm|avi|flv|ts|3gp)$/i;
 
 const bot = WechatyBuilder.build({
   name: 'music-hear',
@@ -53,7 +53,7 @@ bot.on('message', async (msg) => {
     if (urlMatch) {
       const url = urlMatch[1];
       const response = await fetch(url);
-      if (!response.ok) throw new Error(`下载音频失败：HTTP ${response.status}`);
+      if (!response.ok) throw new Error(`下载媒体失败：HTTP ${response.status}`);
       const buffer = Buffer.from(await response.arrayBuffer());
       const filename = url.split('?')[0].split('/').pop() || 'audio.mp3';
       const data = await analyze(buffer, filename);
@@ -61,7 +61,7 @@ bot.on('message', async (msg) => {
       return;
     }
 
-    const audio = await pickAudio(msg);
+    const audio = await pickMedia(msg);
     if (!audio) return;
     if (msg.type() === MessageType.Audio && !AUTO_VOICE) return;
 
@@ -73,9 +73,11 @@ bot.on('message', async (msg) => {
   }
 });
 
-async function pickAudio(msg) {
+async function pickMedia(msg) {
   const type = msg.type();
-  if (type !== MessageType.Audio && type !== MessageType.Attachment) return null;
+  if (type !== MessageType.Audio && type !== MessageType.Attachment && type !== MessageType.Video) {
+    return null;
+  }
 
   const fileBox = await msg.toFileBox();
   const name = fileBox.name || '';
@@ -83,7 +85,10 @@ async function pickAudio(msg) {
   if (type === MessageType.Audio) {
     return { fileBox, filename: name || 'voice.silk' };
   }
-  if (AUDIO_EXT.test(name)) {
+  if (type === MessageType.Video) {
+    return { fileBox, filename: name || 'video.mp4' };
+  }
+  if (MEDIA_EXT.test(name)) {
     return { fileBox, filename: name };
   }
   return null;

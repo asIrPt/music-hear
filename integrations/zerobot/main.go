@@ -1,11 +1,11 @@
 package main
 
-// ZeroBot 适配：分析语音/音频的调性、旋律、和声、节奏与情感。
+// ZeroBot 适配：分析语音/音频/视频的调性、旋律、和声、节奏与情感。
 //
 // 前置：启动 integrations/server 的 HTTP 服务。
 // 指令：
-//   听歌              （附带语音/音频）
-//   听歌 <音频直链>
+//   听歌              （附带语音/音频/视频）
+//   听歌 <音频/视频直链>
 //
 // 运行：
 //   go mod tidy
@@ -18,7 +18,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"time"
 
@@ -54,7 +56,7 @@ func init() {
 	zero.OnCommand("听歌").SetBlock(true).Handle(func(ctx *zero.Ctx) {
 		audioURL := ""
 		for _, segment := range ctx.Event.Message {
-			if segment.Type == "record" || segment.Type == "audio" || segment.Type == "file" {
+			if segment.Type == "record" || segment.Type == "audio" || segment.Type == "video" || segment.Type == "file" {
 				if value, ok := segment.Data["url"]; ok && value != "" {
 					audioURL = value
 					break
@@ -65,23 +67,34 @@ func init() {
 			audioURL = urlPattern.FindString(ctx.Event.RawMessage)
 		}
 		if audioURL == "" {
-			ctx.Send(message.Text("请发送语音/音频，或使用「听歌 <音频直链>」"))
+			ctx.Send(message.Text("请发送语音/音频/视频，或使用「听歌 <音频/视频直链>」"))
 			return
 		}
 
 		audio, err := downloadAudio(audioURL)
 		if err != nil {
-			ctx.Send(message.Text("下载音频失败：" + err.Error()))
+			ctx.Send(message.Text("下载媒体失败：" + err.Error()))
 			return
 		}
 
-		text, err := analyzeAudio(audio)
+		text, err := analyzeAudio(audio, filenameFromURL(audioURL))
 		if err != nil {
 			ctx.Send(message.Text("分析失败：" + err.Error()))
 			return
 		}
 		ctx.Send(message.Text(text))
 	})
+}
+
+func filenameFromURL(rawURL string) string {
+	name := ""
+	if parsed, err := url.Parse(rawURL); err == nil {
+		name = path.Base(parsed.Path)
+	}
+	if name == "" || name == "." || name == "/" {
+		return "audio.mp3"
+	}
+	return name
 }
 
 func downloadAudio(url string) ([]byte, error) {
@@ -94,13 +107,21 @@ func downloadAudio(url string) ([]byte, error) {
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(response.Body, 40*1024*1024))
+	const maxBytes = 40 * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, fmt.Errorf("媒体超过 40MB，请先用 ffmpeg 提取音轨")
+	}
+	return data, nil
 }
 
-func analyzeAudio(audio []byte) (string, error) {
+func analyzeAudio(audio []byte, filename string) (string, error) {
 	payload, err := json.Marshal(analyzeRequest{
 		AudioBase64: base64.StdEncoding.EncodeToString(audio),
-		Filename:    "audio.mp3",
+		Filename:    filename,
 		ASR:         true,
 	})
 	if err != nil {

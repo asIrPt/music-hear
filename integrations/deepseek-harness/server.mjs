@@ -3,7 +3,7 @@
  *
  * 通过 DeepSeek Harness 0.2.2-rc.5 内置的 @deepseek-ai/dsh-mcp-manager 以 stdio 方式接入。
  * 工具：
- *   analyze_music          分析本地音频文件（可带 LRC）
+ *   analyze_music          分析本地音频/视频文件（可带 LRC）
  *   music_analyzer_health  检查分析服务
  *   music_analyzer_start   在本机启动分析服务
  *
@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -56,9 +56,9 @@ async function fetchHealth(endpoint, timeoutMs = 2500) {
 async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact') {
   const absolute = path.resolve(filePath);
   const stat = await fs.stat(absolute).catch(() => null);
-  if (!stat || !stat.isFile()) throw new Error(`音频文件不存在：${absolute}`);
+  if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
   if (stat.size > MAX_FILE_BYTES) {
-    throw new Error(`音频文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）：${absolute}`);
+    throw new Error(`媒体文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）：${absolute}`);
   }
 
   const buffer = await fs.readFile(absolute);
@@ -189,9 +189,9 @@ server.registerTool(
   {
     title: '分析音乐',
     description:
-      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先尝试在线歌词库，找不到再用本地 ASR 识别歌词并对齐。低置信度歌词句末会标（?）。支持 WAV、SILK、MP3、OGG 等。',
+      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先尝试在线歌词库，找不到再用本地 ASR 识别歌词并对齐。低置信度歌词句末会标（?）。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。',
     inputSchema: {
-      file_path: z.string().describe('音频文件的绝对路径，例如 D:/music/song.mp3'),
+      file_path: z.string().describe('音频/视频文件的绝对路径，例如 D:/music/song.mp3 或 D:/video/clip.mp4'),
       lrc_path: z.string().optional().describe('可选，LRC 歌词文件的绝对路径'),
       endpoint: z.string().optional().describe('可选，分析服务地址'),
       asr: z.boolean().optional().describe('没有 LRC 时是否调用 ASR 识别歌词，默认 true'),

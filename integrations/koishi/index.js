@@ -1,12 +1,12 @@
 /**
- * Koishi 插件：分析用户发送的语音/音频，返回调性、旋律、和声、节奏与情感。
+ * Koishi 插件：分析用户发送的语音/音频/视频，返回调性、旋律、和声、节奏与情感。
  *
  * 前置：先启动 integrations/server 的 HTTP 服务。
  * 用法：把本文件夹复制到 Koishi 的 node_modules 或插件目录，或直接作为本地插件加载。
  *
  * 指令：
- *   听歌              （附带语音/音频文件）
- *   听歌 <音频直链>
+ *   听歌              （附带语音/音频/视频文件）
+ *   听歌 <音频/视频直链>
  */
 const DEFAULT_ENDPOINT = 'http://127.0.0.1:8787/analyze';
 
@@ -34,7 +34,7 @@ function findAudio(session, text) {
 
   for (const element of elements) {
     if (!element || !element.attrs) continue;
-    if (element.type !== 'audio' && element.type !== 'file') continue;
+    if (element.type !== 'audio' && element.type !== 'video' && element.type !== 'file') continue;
     const src = element.attrs.src || element.attrs.url;
     if (src) {
       return {
@@ -89,13 +89,13 @@ module.exports = {
     const logger = ctx.logger ? ctx.logger('music-hear') : console;
 
     ctx
-      .command('musichear [...target]', '分析音频的调性、旋律、和声与情感')
+      .command('musichear [...target]', '分析音频/视频的调性、旋律、和声与情感')
       .alias('听歌')
       .action(async ({ session }, ...target) => {
         const text = target.join(' ').trim();
         const audio = findAudio(session, text);
         if (!audio) {
-          return '请发送语音/音频文件，或使用「听歌 <音频直链>」';
+          return '请发送语音/音频/视频文件，或使用「听歌 <音频/视频直链>」';
         }
 
         try {

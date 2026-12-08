@@ -430,7 +430,7 @@
 <div class="wrap">
   <header class="hero">
     <h1>音乐分析 · <span>AI 听觉测试台</span></h1>
-    <p>上传一段音乐，得到调性、旋律走向、和声进行、音色与情感倾向，并生成可直接喂给 AI 的结构化结果。</p>
+    <p>上传一段音乐，得到调性、旋律走向、和声进行、音色、主要乐器与情感倾向，并生成可直接喂给 AI 的结构化结果。</p>
     <p class="privacy">全部计算在本地浏览器完成，音频不会上传到任何服务器。</p>
   </header>
 
@@ -1059,6 +1059,16 @@ function renderTimbre(result) {
     ['奇偶谐波比', t.oddEvenRatio.toFixed(2)],
     ['谐波数量', t.harmonicCount.toFixed(0)],
   ];
+  if (result.instruments) {
+    const ins = result.instruments;
+    rows.push(['主要乐器（推测）', `${ins.primary} ${Math.round(ins.confidence * 100)}%`]);
+    rows.push([
+      '候选乐器',
+      (ins.candidates || [])
+        .map((item) => `${item.name} ${Math.round(item.score * 100)}`)
+        .join(' / '),
+    ]);
+  }
   els.timbreTable.innerHTML = rows.map(([label, value]) => `<tr><td>${label}</td><td>${value}</td></tr>`).join('');
 }
 
@@ -1119,6 +1129,9 @@ function buildAiSummary(result, file) {
       harmonicRatio: num(t.harmonicRatio),
       oddEvenRatio: num(t.oddEvenRatio, 2),
       harmonicCount: Math.round(t.harmonicCount),
+      lowRatio: num(t.lowRatio),
+      midRatio: num(t.midRatio),
+      highRatio: num(t.highRatio),
       scores: {
         brightness: t.scores && t.scores.brightness != null ? Math.round(t.scores.brightness) : null,
         noise: t.scores && t.scores.noise != null ? Math.round(t.scores.noise) : null,
@@ -1126,6 +1139,17 @@ function buildAiSummary(result, file) {
       },
       labels: t.labels,
     },
+    instruments: result.instruments
+      ? {
+          primary: result.instruments.primary,
+          confidence: num(result.instruments.confidence),
+          detected: result.instruments.detected,
+          candidates: (result.instruments.candidates || []).map((item) => ({
+            name: item.name,
+            score: num(item.score),
+          })),
+        }
+      : null,
     melody: {
       noteCount: me.noteCount,
       notesPerSecond: num(me.notesPerSecond, 2),

@@ -1,11 +1,11 @@
 /**
- * Trae 插件内的直接分析入口：不依赖 HTTP 服务，直接解码并分析本地音频。
+ * Trae 插件内的直接分析入口：不依赖 HTTP 服务，直接解码并分析本地音频/视频。
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './analyze-core.mjs';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
 export async function analyzeMusic(
@@ -21,9 +21,9 @@ export async function analyzeMusic(
 
   const absolute = path.resolve(filePath);
   const stat = await fs.stat(absolute).catch(() => null);
-  if (!stat || !stat.isFile()) throw new Error(`音频文件不存在：${absolute}`);
+  if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
   if (stat.size > MAX_FILE_BYTES) {
-    throw new Error(`音频文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）`);
+    throw new Error(`媒体文件过大（上限 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB）`);
   }
 
   const buffer = await fs.readFile(absolute);

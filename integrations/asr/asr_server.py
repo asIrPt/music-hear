@@ -449,9 +449,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("缺少 audioBase64")
             audio = base64.b64decode(audio_b64)
             if not audio:
-                raise ValueError("音频为空")
+                raise ValueError("媒体数据为空")
             if len(audio) > MAX_AUDIO:
-                raise ValueError("音频过大（上限 40MB）")
+                raise ValueError("媒体文件过大（音频/视频上限 40MB）")
 
             filename = str(payload.get("filename") or "audio.bin")
             ext = os.path.splitext(filename)[1][:10] or ".bin"

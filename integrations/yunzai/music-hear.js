@@ -1,12 +1,12 @@
 /**
- * Yunzai-Bot / Miao-Yunzai 插件：分析语音/音频。
+ * Yunzai-Bot / Miao-Yunzai 插件：分析语音/音频/视频。
  *
  * 安装：把本文件放到 Yunzai 的 plugins 目录下（例如 plugins/music-hear/music-hear.js）。
  * 前置：启动 integrations/server 的 HTTP 服务。
  *
  * 指令：
- *   #听歌              （附带语音/音频）
- *   #听歌 <音频直链>
+ *   #听歌              （附带语音/音频/视频）
+ *   #听歌 <音频/视频直链>
  */
 import plugin from '../../lib/plugins/plugin.js';
 
@@ -25,9 +25,10 @@ function findAudioUrl(e, text) {
   if (direct) return direct[0];
 
   const msg = e.msg || '';
-  const cq = /\[CQ:(?:record|audio|file)[^\]]*?(?:url|file)=([^,\]]+)/i.exec(msg);
+  const cq = /\[CQ:(?:record|audio|video|file)[^\]]*?(?:url|file)=([^,\]]+)/i.exec(msg);
   if (cq && /^https?:\/\//i.test(cq[1])) return cq[1];
 
+  if (e.video && e.video.url) return e.video.url;
   if (e.file && e.file.url) return e.file.url;
   if (e.audio && e.audio.url) return e.audio.url;
   return null;
@@ -59,7 +60,7 @@ export class MusicHear extends plugin {
   constructor() {
     super({
       name: '听歌分析',
-      dsc: '分析音频的调性、旋律、和声、节奏与情感',
+      dsc: '分析音频/视频的调性、旋律、和声、节奏与情感',
       event: 'message',
       priority: 5000,
       rule: [{ reg: '^#听歌', fnc: 'handle' }],
@@ -71,7 +72,7 @@ export class MusicHear extends plugin {
     const url = findAudioUrl(this.e, text);
 
     if (!url) {
-      return this.reply('请发送语音/音频，或使用「#听歌 <音频直链>」');
+      return this.reply('请发送语音/音频/视频，或使用「#听歌 <音频/视频直链>」');
     }
 
     try {

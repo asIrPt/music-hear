@@ -1,3 +1,7 @@
+// Mirai 2.16 把 Voice 标记为 DeprecationLevel.ERROR，但新的 Audio 不暴露下载 URL；
+// 这里继续使用 Voice.url 获取语音直链，并抑制弃用错误。
+@file:Suppress("DEPRECATION_ERROR", "DEPRECATION")
+
 package com.example.musichear
 
 import kotlinx.coroutines.Dispatchers
@@ -18,19 +22,19 @@ import java.time.Duration
 import java.util.Base64
 
 /**
- * Mirai 插件：分析语音/音频的调性、旋律、和声、节奏与情感。
+ * Mirai 插件：分析语音/音频/视频的调性、旋律、和声、节奏与情感。
  *
  * 前置：启动 integrations/server 的 HTTP 服务。
  *
  * 指令：
  *   听歌              （附带语音）
- *   听歌 <音频直链>
+ *   听歌 <音频/视频直链>
  */
 object MusicHearPlugin : KotlinPlugin(
     JvmPluginDescription(
         id = "com.example.musichear",
         name = "music-hear",
-        version = "0.3.0",
+        version = "0.3.1",
     ) {
         author("you")
         info("分析音频的调性、旋律、和声、节奏与情感")
@@ -57,7 +61,7 @@ object MusicHearPlugin : KotlinPlugin(
             ?: event.message.filterIsInstance<Voice>().firstOrNull()?.url
 
         if (url.isNullOrBlank()) {
-            event.subject.sendMessage("请发送语音/音频，或使用「听歌 <音频直链>」")
+            event.subject.sendMessage("请发送语音/音频，或使用「听歌 <音频/视频直链>」")
             return
         }
 
@@ -65,7 +69,7 @@ object MusicHearPlugin : KotlinPlugin(
             val audio = download(url)
             val payload = JSONObject()
                 .put("audioBase64", Base64.getEncoder().encodeToString(audio))
-                .put("filename", "audio.mp3")
+                .put("filename", filenameFromUrl(url))
                 .put("asr", true)
 
             val request = HttpRequest.newBuilder(URI.create(endpoint))
@@ -87,6 +91,12 @@ object MusicHearPlugin : KotlinPlugin(
         } catch (e: Exception) {
             event.subject.sendMessage("分析失败：${e.message}")
         }
+    }
+
+    private fun filenameFromUrl(url: String): String {
+        val path = runCatching { URI.create(url).path }.getOrNull().orEmpty()
+        val name = path.substringAfterLast('/', "").trim()
+        return name.ifBlank { "audio.mp3" }
     }
 
     private fun download(url: String): ByteArray {

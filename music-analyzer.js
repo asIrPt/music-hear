@@ -7,9 +7,10 @@
  *   3. 音色分析：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
  *   4. 走向分析：旋律轮廓与音程、和弦进行（罗马数字）、速度/起音、力度趋势
  *   5. 情感推断：愉悦度/唤醒度/紧张度/温暖度 + 情感倾向标签与摘要（启发式）
- *   6. 歌词对齐：解析 LRC 时间轴，逐句对齐旋律走向、音域、和弦与响度
- *   7. 响度统计：RMS、峰值、动态范围
- *   8. 两种入口：
+ *   6. 乐器推测：基于频谱分布、谐波结构、瞬态与持续音特征推测主要乐器类别
+ *   7. 歌词对齐：解析 LRC 时间轴，逐句对齐旋律走向、音域、和弦与响度
+ *   8. 响度统计：RMS、峰值、动态范围
+ *   9. 两种入口：
  *      - analyzeChannelData / analyzeAudioBuffer：离线整段分析
  *      - RealtimeAnalyzer：麦克风或播放器节点的实时逐帧分析
  *
@@ -21,6 +22,7 @@
  *   - 音高使用自相关法，对单声部/主旋律可靠；复音音乐返回“主导基频”，可能存在八度歧义。
  *   - 调性用色度向量与调性轮廓做皮尔逊相关，适合有明确调中心的音乐；无调性或频繁转调时置信度会下降。
  *   - 音色指标是频谱统计量，用于粗粒度比较（明亮/暗淡、噪声感、谐波丰富度），不等同于主观音色标签。
+ *   - 乐器推测是启发式分类，复音混音下只能判断“更像哪类乐器”，不能替代专业分轨识别。
  */
 
 /* ============================================================
@@ -501,6 +503,22 @@ function analyzeFrame(frame, sampleRate, options, state, doPitch, includeSpectru
   }
   const rolloff = rolloffBin * binHz;
 
+  // 低/中/高频能量占比（用于乐器推测）
+  let lowEnergy = 0;
+  let midEnergy = 0;
+  let highEnergy = 0;
+  for (let i = 1; i < bins; i++) {
+    const f = i * binHz;
+    const p = power[i];
+    if (f < 250) lowEnergy += p;
+    else if (f < 2000) midEnergy += p;
+    else highEnergy += p;
+  }
+  const bandTotal = lowEnergy + midEnergy + highEnergy;
+  const lowRatio = bandTotal > 0 ? lowEnergy / bandTotal : 0;
+  const midRatio = bandTotal > 0 ? midEnergy / bandTotal : 0;
+  const highRatio = bandTotal > 0 ? highEnergy / bandTotal : 0;
+
   // 频谱通量
   let flux = 0;
   if (state.hasPrev) {
@@ -596,6 +614,9 @@ function analyzeFrame(frame, sampleRate, options, state, doPitch, includeSpectru
     flux,
     bandwidth,
     zcr,
+    lowRatio,
+    midRatio,
+    highRatio,
     harmonicRatio,
     oddEvenRatio,
     harmonicCount,
@@ -1347,6 +1368,177 @@ function buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness
 }
 
 /* ============================================================
+ * 乐器推测（基于音色、频谱分布与节奏统计的启发式判断）
+ * ============================================================ */
+
+/** 高斯隶属度：value 越接近 center，结果越接近 1 */
+function gauss(value, center, width) {
+  if (!Number.isFinite(value) || !(width > 0)) return 0;
+  const z = (value - center) / width;
+  return Math.exp(-0.5 * z * z);
+}
+
+/** 线性隶属度：value <= lo 为 0，>= hi 为 1 */
+function ramp(value, lo, hi) {
+  if (!Number.isFinite(value)) return 0;
+  if (!(hi > lo)) return value >= hi ? 1 : 0;
+  return clamp01((value - lo) / (hi - lo));
+}
+
+/**
+ * 统计瞬态强度：频谱通量突增与响度快速上升的帧占比。
+ * 打击乐、钢琴、吉他等起音明显的乐器会更高，弦乐/持续合成器更低。
+ */
+function computeTransientRatio(frames) {
+  if (!Array.isArray(frames) || frames.length < 4) return 0;
+  const active = frames.filter((frame) => frame.rms > 1e-4);
+  if (active.length < 4) return 0;
+
+  const flux = active.map((frame) => (frame.timbre && frame.timbre.flux) || 0);
+  const fluxMean = meanOf(flux);
+  const fluxStd = stdOf(flux, fluxMean);
+  const threshold = fluxMean + fluxStd * 0.5;
+
+  let hotFrames = 0;
+  let attacks = 0;
+  for (let i = 0; i < active.length; i++) {
+    if (flux[i] > threshold) hotFrames++;
+    if (i > 0) {
+      const prev = active[i - 1].rms;
+      const current = active[i].rms;
+      if (current > prev && current - prev > Math.max(0.01, current * 0.5)) attacks++;
+    }
+  }
+
+  const hotRatio = hotFrames / active.length;
+  const attackRatio = attacks / (active.length - 1);
+  return clamp01(hotRatio * 0.6 + attackRatio * 0.4);
+}
+
+/**
+ * 根据整段统计特征推测主要乐器。
+ * 复音混音下只能给出“更像哪一类乐器”的粗略判断，结果带 confidence 供参考。
+ *
+ * @param {{timbre:object, pitch:object, melody:object, frames:object[]}} analysis
+ * @returns {{primary:string, confidence:number, candidates:Array, detected:string[]}|null}
+ */
+export function estimateInstruments(analysis = {}) {
+  const timbre = analysis.timbre || {};
+  const pitch = analysis.pitch || {};
+  const melody = analysis.melody || {};
+
+  const centroid = timbre.centroid || 0;
+  const flatness = timbre.flatness || 0;
+  const harmonicRatio = timbre.harmonicRatio || 0;
+  const oddEvenRatio = timbre.oddEvenRatio || 1;
+  const harmonicCount = timbre.harmonicCount || 0;
+  const zcr = timbre.zcr || 0;
+  const lowRatio = timbre.lowRatio || 0;
+  const highRatio = timbre.highRatio || 0;
+
+  const medianHz = pitch.medianFrequency || 0;
+  const voicedRatio = pitch.voicedRatio || 0;
+  const pitchRange = (pitch.range && pitch.range.semitones) || (melody.range && melody.range.semitones) || 0;
+  const density = melody.notesPerSecond || 0;
+  const sustain = melody.averageNoteDuration || 0;
+  const transient = computeTransientRatio(analysis.frames);
+
+  if (!(centroid > 0) && !(harmonicRatio > 0) && !(density > 0)) return null;
+
+  const scores = [
+    {
+      name: '钢琴',
+      score:
+        0.22 * gauss(centroid, 1300, 900) +
+        0.18 * (1 - ramp(flatness, 0.03, 0.14)) +
+        0.2 * ramp(harmonicRatio, 0.35, 0.85) +
+        0.12 * gauss(density, 2.5, 2.5) +
+        0.13 * ramp(pitchRange, 12, 36) +
+        0.15 * (1 - transient),
+    },
+    {
+      name: '吉他',
+      score:
+        0.2 * gauss(centroid, 1600, 900) +
+        0.15 * (1 - ramp(flatness, 0.04, 0.16)) +
+        0.18 * ramp(harmonicRatio, 0.3, 0.8) +
+        0.15 * gauss(density, 3.5, 3) +
+        0.17 * ramp(zcr, 0.03, 0.14) +
+        0.15 * ramp(sustain, 0.15, 0.6),
+    },
+    {
+      name: '弦乐',
+      score:
+        0.38 * ramp(sustain, 0.45, 1) +
+        0.2 * ramp(harmonicRatio, 0.4, 0.9) +
+        0.15 * gauss(centroid, 1000, 700) +
+        0.15 * (1 - transient) +
+        0.07 * ramp(voicedRatio, 0.3, 0.7) +
+        0.05 * (1 - ramp(flatness, 0.02, 0.1)),
+    },
+    {
+      name: '贝斯',
+      score:
+        0.32 * ramp(lowRatio, 0.35, 0.7) +
+        0.25 * (1 - ramp(centroid, 350, 900)) +
+        0.18 * (1 - ramp(medianHz, 180, 320)) +
+        0.15 * ramp(harmonicRatio, 0.3, 0.8) +
+        0.1 * (1 - transient * 0.5),
+    },
+    {
+      name: '管乐',
+      score:
+        0.24 * gauss(centroid, 1800, 900) +
+        0.2 * ramp(harmonicCount, 6, 24) +
+        0.15 * gauss(oddEvenRatio, 1.5, 0.9) +
+        0.2 * ramp(sustain, 0.4, 1) +
+        0.11 * ramp(harmonicRatio, 0.4, 0.9) +
+        0.1 * (1 - transient),
+    },
+    {
+      name: '合成器',
+      score:
+        0.24 * gauss(flatness, 0.08, 0.07) +
+        0.2 * gauss(centroid, 2800, 1300) +
+        0.18 * ramp(harmonicRatio, 0.3, 0.8) +
+        0.18 * (1 - transient) +
+        0.1 * gauss(oddEvenRatio, 1, 0.5) +
+        0.1 * ramp(highRatio, 0.15, 0.45),
+    },
+    {
+      name: '鼓/打击乐',
+      score:
+        0.4 * ramp(transient, 0.12, 0.45) +
+        0.3 * (1 - ramp(harmonicRatio, 0.05, 0.5)) +
+        0.2 * ramp(zcr, 0.05, 0.2) +
+        0.1 * ramp(flatness, 0.04, 0.15),
+    },
+  ];
+
+  scores.sort((a, b) => b.score - a.score);
+  const top = scores[0];
+  const second = scores[1] || { score: 0 };
+  const spread = clamp01((top.score - second.score) / 0.2);
+  const confidence = Math.min(0.72, clamp01(0.25 + 0.5 * top.score + 0.25 * spread));
+
+  const names = scores.slice(0, 3).map((item) => item.name);
+  const detected = scores
+    .filter((item, index) => index === 0 || item.score >= Math.max(0.42, top.score * 0.75))
+    .slice(0, 3)
+    .map((item) => item.name);
+
+  return {
+    primary: top.name,
+    confidence: Math.round(confidence * 1000) / 1000,
+    candidates: scores.slice(0, 3).map((item) => ({
+      name: item.name,
+      score: Math.round(item.score * 1000) / 1000,
+    })),
+    detected: detected.length ? detected : names.slice(0, 1),
+  };
+}
+
+/* ============================================================
  * LRC 解析与歌词-旋律对齐
  * ============================================================ */
 
@@ -1529,6 +1721,9 @@ const TIMBRE_MEAN_KEYS = [
   'flux',
   'bandwidth',
   'zcr',
+  'lowRatio',
+  'midRatio',
+  'highRatio',
 ];
 
 function resolveOptions(userOptions, sampleRate) {
@@ -1753,6 +1948,7 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
   const rhythm = buildRhythm(frames, sampleRate, hop, duration);
   const dynamics = buildDynamics(frames);
   const emotion = buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness });
+  const instruments = estimateInstruments({ timbre, pitch, melody, frames });
 
   return {
     duration,
@@ -1762,6 +1958,7 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
     chroma,
     pitch,
     timbre,
+    instruments,
     loudness,
     melody,
     harmony,

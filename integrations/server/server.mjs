@@ -24,7 +24,7 @@ import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './a
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 
@@ -87,8 +87,8 @@ const server = http.createServer(async (req, res) => {
     if (!payload || !payload.audioBase64) throw new Error('缺少 audioBase64');
 
     const audio = Buffer.from(payload.audioBase64, 'base64');
-    if (!audio.length) throw new Error('音频数据为空');
-    if (audio.length > MAX_AUDIO) throw new Error('音频过大（上限 40MB）');
+    if (!audio.length) throw new Error('媒体数据为空');
+    if (audio.length > MAX_AUDIO) throw new Error('媒体文件过大（音频/视频上限 40MB）');
 
     const { analysis, alignment, asr, lyricsLookup } = await analyzeBuffer({
       buffer: audio,

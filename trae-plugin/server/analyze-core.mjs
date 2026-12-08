@@ -6,6 +6,7 @@
  *   - WAV（PCM 8/16/24/32bit、float32，多声道自动混合），无需 ffmpeg
  *   - SILK（QQ/微信语音），内置 silk-wasm 解码，无需 ffmpeg
  *   - 其它格式（mp3/ogg/flac/m4a/amr...）通过 ffmpeg 解码
+ *   - 视频容器（mp4/mov/mkv/webm/avi...）同样交给 ffmpeg 自动抽取音轨
  *
  * 所有 bot 适配器都只依赖 HTTP 服务，因此不同语言/框架共用同一套分析逻辑。
  */
@@ -42,7 +43,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'music-hear/0.3.0 (+https://github.com/asIrPt/music-hear)';
+  'music-hear/0.3.1 (+https://github.com/asIrPt/music-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -473,10 +474,16 @@ export async function analyzeBuffer({
   const inputPath = path.join(os.tmpdir(), `ma-in-${randomUUID()}${ext}`);
   await writeFile(inputPath, buffer);
 
+  // ASR 服务不认识 SILK，先转成 WAV 再发送
+  let asrBuffer = buffer;
+  let asrFilename = filename;
+
   try {
     let decoded;
     if (isSilk(buffer)) {
       decoded = await decodeSilkAudio(buffer);
+      asrBuffer = encodeWav16(decoded.pcm, decoded.sampleRate);
+      asrFilename = 'audio.wav';
     } else {
       // 先尝试按 WAV 解析（扩展名不可靠时也能工作），失败再交给 ffmpeg
       try {
@@ -485,10 +492,6 @@ export async function analyzeBuffer({
         decoded = await decodeWithFfmpeg(inputPath);
       }
     }
-
-    // ASR 服务不认识 SILK，先转成 WAV 再发送
-    const asrBuffer = isSilk(buffer) ? encodeWav16(decoded.pcm, decoded.sampleRate) : buffer;
-    const asrFilename = isSilk(buffer) ? 'audio.wav' : filename;
 
     const analysisOptions = { frameSize: 4096, hopSize: 2048 };
     for (const key of ['frameSize', 'hopSize', 'minFrequency', 'maxFrequency']) {
@@ -572,6 +575,15 @@ function buildText(result) {
     const parts = [result.timbre.labels.brightness, result.timbre.labels.harmonicity].filter(Boolean);
     if (parts.length) lines.push(`音色：${parts.join('，')}`);
   }
+  if (result.instruments) {
+    const ins = result.instruments;
+    const others = (ins.candidates || [])
+      .map((item) => item.name)
+      .filter((name) => name !== ins.primary)
+      .slice(0, 2);
+    const suffix = others.length ? `；候选 ${others.join('、')}` : '';
+    lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${suffix}`);
+  }
   const d = result.emotion.dimensions;
   lines.push(
     `情感：${result.emotion.primary}（愉悦 ${d.valence} / 唤醒 ${d.arousal} / 紧张 ${d.tension} / 温暖 ${d.warmth}）`,
@@ -645,9 +657,23 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
       harmonicRatio: num(t.harmonicRatio),
       oddEvenRatio: num(t.oddEvenRatio, 2),
       harmonicCount: Math.round(t.harmonicCount),
+      lowRatio: num(t.lowRatio),
+      midRatio: num(t.midRatio),
+      highRatio: num(t.highRatio),
       scores: t.scores,
       labels: t.labels,
     },
+    instruments: analysis.instruments
+      ? {
+          primary: analysis.instruments.primary,
+          confidence: num(analysis.instruments.confidence),
+          detected: analysis.instruments.detected,
+          candidates: analysis.instruments.candidates.map((item) => ({
+            name: item.name,
+            score: num(item.score),
+          })),
+        }
+      : null,
     melody: {
       noteCount: m.noteCount,
       notesPerSecond: num(m.notesPerSecond, 2),
@@ -828,6 +854,13 @@ export function buildCompactSummary(
           brightness: t.labels.brightness,
           harmonicity: t.labels.harmonicity,
           centroidHz: Math.round(t.centroid),
+        }
+      : null,
+    instruments: analysis.instruments
+      ? {
+          primary: analysis.instruments.primary,
+          confidence: num(analysis.instruments.confidence, 2),
+          detected: analysis.instruments.detected,
         }
       : null,
     emotion: {

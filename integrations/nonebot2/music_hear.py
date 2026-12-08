@@ -1,10 +1,10 @@
-"""NoneBot2 插件：分析语音/音频的调性、旋律、和声、节奏与情感。
+"""NoneBot2 插件：分析语音/音频/视频的调性、旋律、和声、节奏与情感。
 
 前置：启动 integrations/server 的 HTTP 服务。
 
 指令：
-    发送/回复一条语音后发送「听歌」
-    或「听歌 <音频直链>」
+    发送/回复一条语音、音频或视频后发送「听歌」
+    或「听歌 <音频/视频直链>」
 """
 import base64
 import os
@@ -18,12 +18,12 @@ from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 from nonebot.plugin import PluginMetadata
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 __plugin_meta__ = PluginMetadata(
     name="音乐分析",
     description="分析音频的调性、旋律、和声、节奏与情感",
-    usage="发送/回复语音后发送「听歌」，或「听歌 <音频直链>」",
+    usage="发送/回复语音、音频或视频后发送「听歌」，或「听歌 <音频/视频直链>」",
     type="application",
     supported_adapters={"~onebot.v11"},
 )
@@ -58,7 +58,7 @@ def _find_audio(event: MessageEvent, text: str) -> Tuple[Optional[str], str]:
 
     for message in messages:
         for segment in message:
-            if segment.type in ("record", "audio", "file"):
+            if segment.type in ("record", "audio", "video", "file"):
                 url = _segment_url(segment)
                 if url:
                     data = segment.data or {}
@@ -73,7 +73,7 @@ async def handle_analyze(matcher: Matcher, event: MessageEvent, args: Message = 
 
     if not url:
         await matcher.finish(
-            "请发送语音/音频，或回复一条语音后发送「听歌」，也可以使用「听歌 <音频直链>」"
+            "请发送语音/音频/视频，或回复一条语音后发送「听歌」，也可以使用「听歌 <音频/视频直链>」"
         )
 
     try:

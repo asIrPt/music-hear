@@ -1,4 +1,4 @@
-"""QQ 官方机器人（botpy）示例：分析音频附件的调性、旋律、和声、节奏与情感。
+"""QQ 官方机器人（botpy）示例：分析音频/视频附件的调性、旋律、和声、节奏与情感。
 
 前置：启动 integrations/server 的 HTTP 服务。
 
@@ -16,17 +16,19 @@ import os
 import botpy
 import httpx
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 AUDIO_EXT = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".amr", ".silk", ".opus")
+VIDEO_EXT = (".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv", ".ts", ".3gp")
+MEDIA_EXT = AUDIO_EXT + VIDEO_EXT
 
 
 def _pick_attachment(message):
     for attachment in getattr(message, "attachments", None) or []:
         filename = str(getattr(attachment, "filename", "") or "").lower()
         content_type = str(getattr(attachment, "content_type", "") or "").lower()
-        if content_type.startswith(("audio", "voice")) or filename.endswith(AUDIO_EXT):
+        if content_type.startswith(("audio", "voice", "video")) or filename.endswith(MEDIA_EXT):
             return attachment
     return None
 
@@ -77,7 +79,7 @@ class MusicHearClient(botpy.Client):
                 url = content
                 filename = content.split("?", 1)[0].rsplit("/", 1)[-1] or "audio.mp3"
             else:
-                await message.reply(content="请上传音频附件，或发送音频直链")
+                await message.reply(content="请上传音频/视频附件，或发送音频/视频直链")
                 return
 
         try:

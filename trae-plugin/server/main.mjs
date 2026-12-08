@@ -4,19 +4,19 @@
  */
 import { analyzeMusic, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 
 const TOOLS = [
   {
     name: 'analyze_music',
     description:
-      '分析本地音频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时可调用本地 ASR 自动识别歌词。支持 WAV、SILK、MP3、OGG、FLAC 等。',
+      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；可选传入 LRC 歌词做逐句对齐。没有 LRC 时可调用本地 ASR 自动识别歌词。支持 WAV、SILK、MP3、OGG、FLAC 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。',
     inputSchema: {
       type: 'object',
       properties: {
         file_path: {
           type: 'string',
-          description: '音频文件的绝对路径，例如 D:/music/song.mp3',
+          description: '音频/视频文件的绝对路径，例如 D:/music/song.mp3 或 D:/video/clip.mp4',
         },
         lrc_path: {
           type: 'string',

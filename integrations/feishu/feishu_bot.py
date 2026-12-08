@@ -1,4 +1,4 @@
-"""飞书 / Lark 适配：分析语音/音频的调性、旋律、和声、节奏与情感。
+"""飞书 / Lark 适配：分析语音/音频/视频的调性、旋律、和声、节奏与情感。
 
 使用 lark-oapi 的 WebSocket 长连接接收事件，无需公网回调地址。
 
@@ -13,11 +13,11 @@
 
 飞书应用需要开通：
     im:message（接收/发送消息）
-    im:resource（下载语音/文件资源）
+    im:resource（下载语音/文件/视频资源）
 
 用法：
-    在群里 @机器人 发送语音/音频文件
-    或 @机器人 发送「听歌 <音频URL>」
+    在群里 @机器人 发送语音、音频文件或视频
+    或 @机器人 发送「听歌 <音频/视频URL>」
 """
 import base64
 import json
@@ -35,9 +35,11 @@ from lark_oapi.api.im.v1 import (
 
 APP_ID = os.getenv("FEISHU_APP_ID", "")
 APP_SECRET = os.getenv("FEISHU_APP_SECRET", "")
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 AUDIO_EXT = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".oga", ".opus", ".aac", ".amr", ".silk")
+VIDEO_EXT = (".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv", ".ts", ".3gp")
+MEDIA_EXT = AUDIO_EXT + VIDEO_EXT
 
 if not APP_ID or not APP_SECRET:
     raise SystemExit("缺少 FEISHU_APP_ID / FEISHU_APP_SECRET")
@@ -105,9 +107,15 @@ def on_message(data: P2ImMessageReceiveV1) -> None:
             if not file_key:
                 return
             reply = analyze(download_resource(message.message_id, file_key), "audio.opus")
+        elif msg_type == "media":
+            file_key = content.get("file_key")
+            if not file_key:
+                return
+            filename = content.get("file_name") or "video.mp4"
+            reply = analyze(download_resource(message.message_id, file_key), filename)
         elif msg_type == "file":
             filename = content.get("file_name") or "audio"
-            if not filename.lower().endswith(AUDIO_EXT):
+            if not filename.lower().endswith(MEDIA_EXT):
                 return
             file_key = content.get("file_key")
             if not file_key:

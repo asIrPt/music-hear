@@ -1,5 +1,5 @@
 /**
- * Discord.js 适配：分析语音/音频的调性、旋律、和声、节奏与情感。
+ * Discord.js 适配：分析语音/音频/视频的调性、旋律、和声、节奏与情感。
  *
  * 前置：启动 integrations/server 的 HTTP 服务。
  * 环境变量：
@@ -14,7 +14,7 @@ import { Client, GatewayIntentBits, Events } from 'discord.js';
 const TOKEN = process.env.DISCORD_TOKEN;
 const ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const PREFIX = process.env.MUSIC_HEAR_PREFIX || '!听歌';
-const AUDIO_EXT = /\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|amr|webm)$/i;
+const MEDIA_EXT = /\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|amr|silk|mp4|m4v|mov|mkv|webm|avi|flv|ts|3gp)$/i;
 
 if (!TOKEN) {
   console.error('缺少 DISCORD_TOKEN');
@@ -33,7 +33,7 @@ function pickAudio(message) {
   for (const attachment of message.attachments.values()) {
     const type = attachment.contentType || '';
     const name = attachment.name || '';
-    if (type.startsWith('audio/') || AUDIO_EXT.test(name)) {
+    if (type.startsWith('audio/') || type.startsWith('video/') || MEDIA_EXT.test(name)) {
       return { url: attachment.url, filename: name || 'audio.mp3' };
     }
   }
@@ -89,7 +89,7 @@ client.on(Events.MessageCreate, async (message) => {
 
   if (!audio) {
     await message.reply({
-      content: `请附带音频文件，或回复一条音频，或使用 ${PREFIX} <音频URL>`,
+      content: `请附带音频/视频文件，或回复一条音频/视频，或使用 ${PREFIX} <音频/视频URL>`,
       allowedMentions: { repliedUser: false },
     });
     return;

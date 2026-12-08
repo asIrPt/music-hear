@@ -2,14 +2,14 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `music-hear` 的安装。
 
-当前版本：**0.3.0**
+当前版本：**0.3.1**
 
 ## 0. 先决条件
 
-- 能访问仓库：`https://github.com/asIrPt/music-hear`（Private）。如果当前环境没有权限，先让用户提供只读 token 或把仓库设为 Public。
+- 仓库公开：`https://github.com/asIrPt/music-hear`（Public），clone 不需要 token。
 - Node.js 18+（安装器与分析服务需要）。
-- 需要 MP3/OGG/FLAC/M4A/AMR 时，目标机器需要 ffmpeg；WAV 和 SILK 不需要。
-- Python 适配器需要 Python 3.10+；Mirai 需要 JDK 17+ / Gradle 8+；ZeroBot 需要 Go 1.21+。
+- 需要 MP3/OGG/FLAC/M4A/AMR 或 MP4/MOV/MKV/WEBM 等视频容器时，目标机器需要 ffmpeg；WAV 和 SILK 不需要。视频会自动抽取音轨，只分析声音。
+- Python 适配器需要 Python 3.10+；Mirai 需要 JDK 17 + Gradle 7.6.x；ZeroBot 需要 Go 1.21+。
 - 你**不能**自动获得平台凭证（Discord Token、Telegram Token、QQ AppSecret、飞书 AppSecret 等），必须让用户提供或使用目标机器已有环境变量。
 
 **安全规则**
@@ -123,7 +123,7 @@ git clone https://github.com/asIrPt/music-hear.git
 cd music-hear
 ```
 
-Private 仓库需要使用用户提供的凭据。不要执行 `git config --global` 写入 token，也不要让 token 出现在命令输出中。
+仓库已公开，clone 不需要凭据。不要执行 `git config --global` 写入 token，也不要让 token 出现在命令输出中。
 
 ## 3. 启动分析服务
 
@@ -145,7 +145,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.3.0","ffmpeg":true}
+{"ok":true,"version":"0.3.1","ffmpeg":true}
 ```
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
@@ -222,7 +222,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 1. 分析服务 `/health` 返回 `ok:true`。
 2. bot 启动日志无插件加载错误。
-3. 发送一条语音/音频，并输入对应指令（如 `听歌`），bot 返回调性、情感等摘要。
+3. 发送一条语音/音频/视频，并输入对应指令（如 `听歌`），bot 返回调性、情感等摘要。视频直链也可以直接分析。
 
 ## 7. 安装器输出约定
 
@@ -231,7 +231,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/music_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -255,4 +255,4 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.3.0`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.3.1`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。

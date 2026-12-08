@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.3.0**
+> 当前版本：**0.3.1**
 
 `music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -11,12 +11,13 @@
 - **音高**：逐帧基频、音名、八度、音分偏差、音域、主导音
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
+- **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
 - **节奏与力度**：BPM、起音密度、节奏规整度、渐强/渐弱
 - **情感推断**：愉悦度、唤醒度、紧张度、温暖度，以及欢快明亮/温柔抒情/忧郁感伤等倾向
 - **歌词对齐**：解析 LRC，逐句对齐旋律、和弦、响度
-- **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等通过 ffmpeg
+- **格式支持**：WAV、SILK（QQ/微信语音）内置解码；MP3/OGG/FLAC/M4A/AMR 等音频和 MP4/MOV/MKV/WEBM 等视频容器通过 ffmpeg 解码（视频自动抽音轨）
 
 ## 仓库结构
 
@@ -31,7 +32,7 @@ music-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.3.0）
+├─ VERSION                  # 仓库版本（0.3.1）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -55,7 +56,7 @@ music-hear/
 | 分析内核 / 浏览器测试台 | Node.js 18+（推荐 20/24）、现代浏览器 |
 | 通用服务 | Node.js 18+ |
 | Python 适配器 | Python 3.10+ |
-| Mirai 适配器 | JDK 17+、Gradle 8+ |
+| Mirai 适配器 | JDK 17、Gradle 7.6.x |
 | ZeroBot 适配器 | Go 1.21+ |
 | 非 WAV/SILK 音频 | ffmpeg |
 
@@ -255,7 +256,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.3.0","ffmpeg":true}
+{"ok":true,"version":"0.3.1","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -296,7 +297,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.3.0","ffmpeg":true}
+{"ok":true,"version":"0.3.1","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -436,11 +437,11 @@ npm install
 把该目录作为本地插件加载到 Koishi，或复制到 Koishi 的插件目录。指令：
 
 ```text
-听歌              （附带语音/音频文件）
-听歌 <音频直链>
+听歌              （附带语音/音频/视频文件）
+听歌 <音频/视频直链>
 ```
 
-支持 `audio` / `file` 消息元素，也支持回复带音频的消息。
+支持 `audio` / `video` / `file` 消息元素，也支持回复带音频的消息。
 
 ### Yunzai / Miao-Yunzai
 
@@ -456,7 +457,7 @@ Yunzai/plugins/music-hear/music-hear.js
 
 ```text
 #听歌
-#听歌 <音频直链>
+#听歌 <音频/视频直链>
 ```
 
 该版本按 ESM 编写，路径 `../../lib/plugins/plugin.js` 假设插件位于 `plugins/music-hear/` 子目录。不同 Yunzai 分支的附件字段可能不同，URL 方式最稳定。
@@ -474,10 +475,10 @@ pip install -r requirements.txt
 
 ```text
 发送/回复一条语音后发送「听歌」
-听歌 <音频直链>
+听歌 <音频/视频直链>
 ```
 
-适配 OneBot v11 的 `record` / `file` 消息段。如果协议端不提供 `url`，需要先由协议端或额外逻辑转成可下载地址。
+适配 OneBot v11 的 `record` / `audio` / `video` / `file` 消息段。如果协议端不提供 `url`，需要先由协议端或额外逻辑转成可下载地址。
 
 ### QQ 官方机器人（botpy）
 
@@ -491,7 +492,7 @@ $env:QQ_BOT_SECRET = "..."
 python main.py
 ```
 
-上传音频附件，或发送音频直链。botpy 的频道/群聊/单聊事件名随版本略有差异，代码中已用兼容写法；如你的版本回调名不同，按官方文档调整。
+上传音频/视频附件，或发送音频/视频直链。botpy 的频道/群聊/单聊事件名随版本略有差异，代码中已用兼容写法；如你的版本回调名不同，按官方文档调整。
 
 ### Mirai
 
@@ -506,10 +507,10 @@ gradle buildPlugin
 
 ```text
 听歌
-听歌 <音频直链>
+听歌 <音频/视频直链>
 ```
 
-需要 JDK 17+。`Voice.url` 的可用性取决于 Mirai 版本；如果拿不到语音直链，使用 URL 方式最稳。
+需要 JDK 17 + Gradle 7.6.x。Mirai 2.16 依赖的 Shadow 6.0.0 与 Gradle 8 不兼容（Gradle 8 移除了 `MavenPlugin`），所以不要用 Gradle 8 构建。`Voice.url` 的可用性取决于 Mirai 版本；如果拿不到语音直链，使用 URL 方式最稳。
 
 ### ZeroBot
 
@@ -537,8 +538,8 @@ npm start
 需要在 Discord Developer Portal 开启 **Message Content Intent**。指令：
 
 ```text
-!听歌              （附带音频文件，或回复一条音频）
-!听歌 <音频URL>
+!听歌              （附带音频/视频文件，或回复一条音频/视频）
+!听歌 <音频/视频URL>
 ```
 
 ### Telegram（grammY）
@@ -555,8 +556,8 @@ npm start
 用法：
 
 ```text
-/hear              （回复一条语音/音频）
-听歌 <音频URL>
+/hear              （回复一条语音/音频/视频）
+听歌 <音频/视频URL>
 ```
 
 Telegram Bot API 下载文件上限约 20MB；语音通常是 OGG/Opus，需要 ffmpeg。
@@ -579,7 +580,7 @@ python feishu_bot.py
 - 订阅 `im.message.receive_v1`
 - 开通 `im:message`、`im:resource` 权限
 
-群内 @机器人 发送语音/音频，或发送 `听歌 <音频URL>`。
+群内 @机器人 发送语音/音频/视频，或发送 `听歌 <音频/视频URL>`。
 
 ### 微信（Wechaty）
 
@@ -593,7 +594,7 @@ $env:WECHATY_PUPPET = "wechaty-puppet-wechat4u"
 npm start
 ```
 
-扫码登录后，收到的语音会自动分析；也可以发送 `听歌 <音频URL>`。Wechaty 需要可用的 puppet，不同微信协议的稳定性差异较大。
+扫码登录后，收到的语音会自动分析；也可以发送 `听歌 <音频/视频URL>`。Wechaty 需要可用的 puppet，不同微信协议的稳定性差异较大。
 
 ## 格式支持说明
 
@@ -602,6 +603,7 @@ npm start
 | WAV | 否 | 内置 PCM/float 解码 |
 | SILK（QQ/微信语音） | 否 | 内置 `silk-wasm`，按 `#!SILK_V3` 内容检测 |
 | MP3 / OGG / FLAC / M4A / AMR | 是 | 由 ffmpeg 解码 |
+| MP4 / MOV / MKV / WEBM / AVI 等视频 | 是 | 由 ffmpeg 自动抽取音轨，只分析声音 |
 
 SILK 默认按 24000Hz 解码（QQ 语音常用）。如果遇到 16000Hz 等特殊样本，可设置：
 
@@ -611,24 +613,27 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.3.0**，见根目录 `VERSION`。
+当前仓库版本 **0.3.1**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.3.0
-- `integrations/server/package.json`：0.3.0
-- `integrations/asr`：0.3.0
-- Koishi / Discord / Telegram / WeChat 适配器：0.3.0
-- Mirai 插件描述：0.3.0
-- `integrations/deepseek-harness`：0.3.0
-- `trae-plugin`：0.3.0
-- `manifest.json` / `AGENTS.md`：0.3.0
+- `package.json`（分析内核）：0.3.1
+- `integrations/server/package.json`：0.3.1
+- `integrations/asr`：0.3.1
+- Koishi / Discord / Telegram / WeChat 适配器：0.3.1
+- Mirai 插件描述：0.3.1
+- `integrations/deepseek-harness`：0.3.1
+- `trae-plugin`：0.3.1
+- `manifest.json` / `AGENTS.md`：0.3.1
 
 ## 已知限制
 
 - 情感推断是基于声学特征的启发式结果，不代表听众的真实感受。
+- 乐器推测同样基于频谱与节奏统计，复音混音下只能给出“更像哪类乐器”的粗略判断，置信度仅供参考。
 - 复音音乐的音高结果是“主导基频”，不是分声部转谱。
 - LRC 对齐是逐句时间窗对齐，不是逐字强制对齐。
 - SILK 头不携带采样率，默认 24000Hz；特殊样本需要手动指定。
 - 分析服务是单进程同步计算，个人 bot 够用；高并发建议多实例或加队列。
+- 视频只支持**直链或文件本身**（如 `.mp4` 地址），不支持 B 站/YouTube 等网页链接；大视频建议先 `ffmpeg -i in.mp4 -vn -ac 1 -ar 44100 out.wav` 再分析。
+- 分析服务和 ASR 服务的媒体上限都是 40MB；视频通常远大于音频，超出时先提取音轨。
 - 服务默认只监听 `127.0.0.1`。如果要暴露到公网，请加认证、限流和反向代理。
 - Mirai / ZeroBot 适配器在本机没有对应构建环境，未做实际编译验证；构建时如遇 SDK 版本差异，按错误提示微调依赖版本。
 

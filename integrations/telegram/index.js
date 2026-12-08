@@ -1,5 +1,5 @@
 /**
- * Telegram（grammY）适配：分析语音/音频的调性、旋律、和声、节奏与情感。
+ * Telegram（grammY）适配：分析语音/音频/视频的调性、旋律、和声、节奏与情感。
  *
  * 前置：启动 integrations/server 的 HTTP 服务。
  * 环境变量：
@@ -7,15 +7,15 @@
  *   MUSIC_ANALYZER_URL   默认 http://127.0.0.1:8787/analyze
  *
  * 用法：
- *   /hear                 （回复一条语音/音频）
- *   听歌 <音频URL>
- *   发送语音/音频并附带说明「听歌」
+ *   /hear                 （回复一条语音/音频/视频）
+ *   听歌 <音频/视频URL>
+ *   发送语音/音频/视频并附带说明「听歌」
  */
 import { Bot } from 'grammy';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
-const AUDIO_EXT = /\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|amr)$/i;
+const MEDIA_EXT = /\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|amr|silk|mp4|m4v|mov|mkv|webm|avi|flv|ts|3gp)$/i;
 
 if (!TOKEN) {
   console.error('缺少 TELEGRAM_BOT_TOKEN');
@@ -36,10 +36,13 @@ function pickMedia(message) {
   if (message.audio) {
     return { fileId: message.audio.file_id, filename: message.audio.file_name || 'audio.mp3' };
   }
+  if (message.video) {
+    return { fileId: message.video.file_id, filename: message.video.file_name || 'video.mp4' };
+  }
   if (message.document) {
     const name = message.document.file_name || '';
     const mime = message.document.mime_type || '';
-    if (mime.startsWith('audio/') || AUDIO_EXT.test(name)) {
+    if (mime.startsWith('audio/') || mime.startsWith('video/') || MEDIA_EXT.test(name)) {
       return { fileId: message.document.file_id, filename: name || 'audio.mp3' };
     }
   }
@@ -70,7 +73,7 @@ async function handle(ctx, arg) {
   if (!urlMatch) {
     media = pickMedia(ctx.message?.reply_to_message) || pickMedia(ctx.message);
     if (!media) {
-      return ctx.reply('请发送语音/音频，或用 /hear 回复一条语音/音频，也可以 /hear <音频URL>');
+      return ctx.reply('请发送语音/音频/视频，或用 /hear 回复一条语音，也可以 /hear <音频/视频URL>');
     }
   }
 

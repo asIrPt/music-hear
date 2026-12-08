@@ -3,7 +3,7 @@
  * 命令行入口：不经过 HTTP，直接把分析结果输出为 JSON。
  *
  * 用法：
- *   node analyze.mjs <音频文件> [--lrc 歌词.lrc] [--asr]
+ *   node analyze.mjs <音频/视频文件> [--lrc 歌词.lrc] [--asr]
  *
  * --asr  没有 LRC 时调用本地 ASR 服务（默认 http://127.0.0.1:8790/transcribe）
  */
@@ -26,7 +26,7 @@ for (let i = 0; i < args.length; i++) {
 }
 
 if (!input) {
-  console.error('用法: node analyze.mjs <音频文件> [--lrc 歌词.lrc] [--asr]');
+  console.error('用法: node analyze.mjs <音频/视频文件> [--lrc 歌词.lrc] [--asr]');
   process.exit(1);
 }
 
