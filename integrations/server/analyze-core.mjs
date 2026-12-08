@@ -30,6 +30,9 @@ const execFileAsync = promisify(execFile);
 
 const DEFAULT_FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const DEFAULT_ASR_URL = process.env.ASR_URL || 'http://127.0.0.1:8790/transcribe';
+const INSTRUMENTS_ENABLED = (process.env.INSTRUMENTS ?? '1') !== '0';
+const INSTRUMENTS_URL = process.env.INSTRUMENTS_URL || 'http://127.0.0.1:8790/instruments';
+const INSTRUMENTS_TIMEOUT_MS = Number(process.env.INSTRUMENTS_TIMEOUT_MS) || 300000;
 const LOW_CONFIDENCE_THRESHOLD = (() => {
   const value = Number(process.env.ASR_LOW_CONFIDENCE);
   return Number.isFinite(value) && value > 0 && value <= 1 ? value : 0.85;
@@ -42,7 +45,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'music-hear/0.3.2 (+https://github.com/asIrPt/music-hear)';
+  'music-hear/0.3.4 (+https://github.com/asIrPt/music-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -225,6 +228,32 @@ async function transcribeAudio(buffer, filename, asrUrl = DEFAULT_ASR_URL) {
     return data;
   } catch (err) {
     if (err && err.name === 'AbortError') throw new Error(`ASR 超时（${Math.round(timeoutMs / 1000)} 秒）`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function classifyInstruments(buffer, filename, url = INSTRUMENTS_URL) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), INSTRUMENTS_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        audioBase64: buffer.toString('base64'),
+        filename,
+      }),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || '乐器服务返回异常');
+    return data;
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error(`乐器识别超时（${Math.round(INSTRUMENTS_TIMEOUT_MS / 1000)} 秒）`);
+    }
     throw err;
   } finally {
     clearTimeout(timer);
@@ -465,6 +494,7 @@ export async function analyzeBuffer({
   asrUrl = DEFAULT_ASR_URL,
   title = '',
   artist = '',
+  instruments = true,
   options = {},
 }) {
   if (!buffer || !buffer.length) throw new Error('音频为空');
@@ -493,7 +523,7 @@ export async function analyzeBuffer({
     }
 
     const analysisOptions = { frameSize: 4096, hopSize: 2048 };
-    for (const key of ['frameSize', 'hopSize', 'minFrequency', 'maxFrequency', 'curveWindowSec']) {
+    for (const key of ['frameSize', 'hopSize', 'minFrequency', 'maxFrequency', 'curveWindowSec', 'instrumentWindowSec']) {
       if (options && options[key] != null) analysisOptions[key] = options[key];
     }
 
@@ -544,6 +574,42 @@ export async function analyzeBuffer({
       }
     }
 
+    if (instruments && INSTRUMENTS_ENABLED) {
+      try {
+        const result = await classifyInstruments(asrBuffer, asrFilename);
+        const segments = Array.isArray(result.segments) ? result.segments : [];
+        if (segments.length) {
+          analysis.instrumentTimeline = segments.map((segment) => ({
+            start: segment.start,
+            end: segment.end,
+            primary: segment.primary,
+            confidence: segment.confidence,
+            candidates: segment.candidates || [],
+            strength: segment.strength,
+            labels: segment.labels,
+          }));
+          analysis.instrumentTimelineSource = 'ast';
+        }
+        if (result.instruments) {
+          analysis.instruments = {
+            primary: result.instruments.primary,
+            confidence: result.instruments.confidence,
+            candidates: (result.instruments.candidates || []).map((item) => ({
+              name: item.name,
+              score: item.score,
+            })),
+            detected: result.instruments.detected || [],
+            source: 'ast',
+          };
+        }
+      } catch (err) {
+        analysis.instrumentTimelineSource = 'heuristic';
+        if (analysis.instruments) analysis.instruments.source = 'heuristic';
+      }
+    } else if (analysis.instruments) {
+      analysis.instruments.source = 'heuristic';
+    }
+
     return { analysis, alignment, asr: asrResult, lyricsLookup };
   } finally {
     await unlink(inputPath).catch(() => {});
@@ -582,6 +648,12 @@ function buildText(result) {
       .slice(0, 2);
     const suffix = others.length ? `；候选 ${others.join('、')}` : '';
     lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${suffix}`);
+  }
+  if (result.instrumentTimeline && result.instrumentTimeline.length) {
+    const items = result.instrumentTimeline.map(
+      (segment) => `${fmtDuration(segment.start)}–${fmtDuration(segment.end)} ${segment.primary}`,
+    );
+    lines.push(`乐器时间线：${items.join('；')}`);
   }
   if (result.spectralCurve) {
     const sc = result.spectralCurve;
@@ -676,6 +748,7 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
           primary: analysis.instruments.primary,
           confidence: num(analysis.instruments.confidence),
           detected: analysis.instruments.detected,
+          source: analysis.instruments.source || null,
           candidates: analysis.instruments.candidates.map((item) => ({
             name: item.name,
             score: num(item.score),
@@ -683,6 +756,8 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
         }
       : null,
     spectralCurve: analysis.spectralCurve || null,
+    instrumentTimeline: analysis.instrumentTimeline || null,
+    instrumentTimelineSource: analysis.instrumentTimelineSource || null,
     melody: {
       noteCount: m.noteCount,
       notesPerSecond: num(m.notesPerSecond, 2),
@@ -873,8 +948,19 @@ export function buildCompactSummary(
           primary: analysis.instruments.primary,
           confidence: num(analysis.instruments.confidence, 2),
           detected: analysis.instruments.detected,
+          source: analysis.instruments.source || null,
         }
       : null,
+    instrumentTimeline: analysis.instrumentTimeline
+      ? analysis.instrumentTimeline.map((segment) => ({
+          start: segment.start,
+          end: segment.end,
+          primary: segment.primary,
+          confidence: num(segment.confidence, 2),
+          candidates: segment.candidates.map((item) => item.name),
+        }))
+      : null,
+    instrumentTimelineSource: analysis.instrumentTimelineSource || null,
     spectralCurve: analysis.spectralCurve
       ? {
           windowSec: analysis.spectralCurve.windowSec,

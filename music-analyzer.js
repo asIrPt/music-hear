@@ -57,6 +57,8 @@ export const DEFAULT_OPTIONS = Object.freeze({
   pitchEnabled: true,
   /** 频谱走势曲线的分段时长（秒） */
   curveWindowSec: 5,
+  /** 乐器时间线的分段时长（秒） */
+  instrumentWindowSec: 10,
   /** 进度回调：(progress: 0~1, index, total) 每 16 帧触发一次 */
   onProgress: null,
 });
@@ -1607,22 +1609,47 @@ export function estimateInstruments(analysis = {}) {
   const timbre = analysis.timbre || {};
   const pitch = analysis.pitch || {};
   const melody = analysis.melody || {};
+  return scoreInstruments({
+    centroid: timbre.centroid || 0,
+    flatness: timbre.flatness || 0,
+    harmonicRatio: timbre.harmonicRatio || 0,
+    oddEvenRatio: timbre.oddEvenRatio || 1,
+    harmonicCount: timbre.harmonicCount || 0,
+    zcr: timbre.zcr || 0,
+    lowRatio: timbre.lowRatio || 0,
+    highRatio: timbre.highRatio || 0,
+    medianHz: pitch.medianFrequency || 0,
+    voicedRatio: pitch.voicedRatio || 0,
+    pitchRange:
+      (pitch.range && pitch.range.semitones) || (melody.range && melody.range.semitones) || 0,
+    density: melody.notesPerSecond || 0,
+    sustain: melody.averageNoteDuration || 0,
+    transient: computeTransientRatio(analysis.frames),
+  });
+}
 
-  const centroid = timbre.centroid || 0;
-  const flatness = timbre.flatness || 0;
-  const harmonicRatio = timbre.harmonicRatio || 0;
-  const oddEvenRatio = timbre.oddEvenRatio || 1;
-  const harmonicCount = timbre.harmonicCount || 0;
-  const zcr = timbre.zcr || 0;
-  const lowRatio = timbre.lowRatio || 0;
-  const highRatio = timbre.highRatio || 0;
-
-  const medianHz = pitch.medianFrequency || 0;
-  const voicedRatio = pitch.voicedRatio || 0;
-  const pitchRange = (pitch.range && pitch.range.semitones) || (melody.range && melody.range.semitones) || 0;
-  const density = melody.notesPerSecond || 0;
-  const sustain = melody.averageNoteDuration || 0;
-  const transient = computeTransientRatio(analysis.frames);
+/**
+ * 根据一组音色/节奏特征给各乐器打分。
+ * @param {object} features
+ * @returns {{primary:string, confidence:number, candidates:Array, detected:string[]}|null}
+ */
+function scoreInstruments(features) {
+  const {
+    centroid = 0,
+    flatness = 0,
+    harmonicRatio = 0,
+    oddEvenRatio = 1,
+    harmonicCount = 0,
+    zcr = 0,
+    lowRatio = 0,
+    highRatio = 0,
+    medianHz = 0,
+    voicedRatio = 0,
+    pitchRange = 0,
+    density = 0,
+    sustain = 0,
+    transient = 0,
+  } = features || {};
 
   if (!(centroid > 0) && !(harmonicRatio > 0) && !(density > 0)) return null;
 
@@ -1717,6 +1744,111 @@ export function estimateInstruments(analysis = {}) {
     })),
     detected: detected.length ? detected : names.slice(0, 1),
   };
+}
+
+/** 统计一个时间窗内的乐器特征 */
+function windowInstrumentFeatures(frames, notes, start, end, options) {
+  let weight = 0;
+  let centroid = 0;
+  let flatness = 0;
+  let harmonicRatio = 0;
+  let oddEvenRatio = 0;
+  let harmonicCount = 0;
+  let zcr = 0;
+  let lowRatio = 0;
+  let highRatio = 0;
+  let active = 0;
+  let voiced = 0;
+  const frequencies = [];
+  const windowFrames = [];
+
+  for (const frame of frames) {
+    if (frame.time < start || frame.time >= end) continue;
+    windowFrames.push(frame);
+    if (!(frame.rms >= options.silenceRms)) continue;
+    const w = frame.rms * frame.rms;
+    const timbre = frame.timbre || {};
+    weight += w;
+    centroid += (timbre.centroid || 0) * w;
+    flatness += (timbre.flatness || 0) * w;
+    harmonicRatio += (timbre.harmonicRatio || 0) * w;
+    oddEvenRatio += (timbre.oddEvenRatio || 1) * w;
+    harmonicCount += (timbre.harmonicCount || 0) * w;
+    zcr += (timbre.zcr || 0) * w;
+    lowRatio += (timbre.lowRatio || 0) * w;
+    highRatio += (timbre.highRatio || 0) * w;
+    active++;
+    if (frame.pitch && frame.pitch.voiced) {
+      voiced++;
+      frequencies.push(frame.pitch.frequency);
+    }
+  }
+
+  if (!active || !(weight > 0)) return null;
+
+  const notesInWindow = notes.filter((note) => note.start < end && note.end > start);
+  const midis = notesInWindow.map((note) => note.midi);
+  frequencies.sort((a, b) => a - b);
+
+  return {
+    centroid: centroid / weight,
+    flatness: flatness / weight,
+    harmonicRatio: harmonicRatio / weight,
+    oddEvenRatio: oddEvenRatio / weight,
+    harmonicCount: harmonicCount / weight,
+    zcr: zcr / weight,
+    lowRatio: lowRatio / weight,
+    highRatio: highRatio / weight,
+    medianHz: frequencies.length ? percentile(frequencies, 0.5) : 0,
+    voicedRatio: active > 0 ? voiced / active : 0,
+    pitchRange: midis.length ? Math.max(...midis) - Math.min(...midis) : 0,
+    density: notesInWindow.length / Math.max(0.001, end - start),
+    sustain: notesInWindow.length ? meanOf(notesInWindow.map((note) => note.duration)) : 0,
+    transient: computeTransientRatio(windowFrames),
+  };
+}
+
+/**
+ * 按 10 秒窗口逐段判断乐器，并合并连续相同的结果。
+ * 这样中段短暂出现的笛子/琵琶不会被整曲平均稀释。
+ *
+ * @param {object} analysis
+ * @param {object} [options]
+ * @returns {Array|null}
+ */
+export function buildInstrumentTimeline(analysis = {}, options = {}) {
+  const frames = analysis.frames || [];
+  const notes = (analysis.melody && analysis.melody.notes) || [];
+  const duration = analysis.duration || 0;
+  if (!frames.length || !(duration > 0)) return null;
+
+  const step = Math.max(5, Number(options.instrumentWindowSec) || 10);
+  const segments = [];
+
+  for (let start = 0; start < duration; start += step) {
+    const end = Math.min(duration, start + step);
+    const features = windowInstrumentFeatures(frames, notes, start, end, options);
+    if (!features) continue;
+    const result = scoreInstruments(features);
+    if (!result) continue;
+
+    const segment = {
+      start: Number(start.toFixed(1)),
+      end: Number(end.toFixed(1)),
+      primary: result.primary,
+      confidence: result.confidence,
+      candidates: result.candidates.slice(0, 2),
+    };
+    const last = segments[segments.length - 1];
+    if (last && last.primary === segment.primary && Math.abs(last.end - segment.start) < 0.6) {
+      last.end = segment.end;
+      last.confidence = Math.max(last.confidence, segment.confidence);
+    } else {
+      segments.push(segment);
+    }
+  }
+
+  return segments.length ? segments : null;
 }
 
 /* ============================================================
@@ -1939,7 +2071,7 @@ function resolveOptions(userOptions, sampleRate) {
  *   key:object|null, chroma:Float32Array,
  *   pitch:object, timbre:object, loudness:object,
  *   melody:object, harmony:object, rhythm:object, dynamics:object, emotion:object,
- *   instruments:object|null, spectralCurve:object|null,
+ *   instruments:object|null, instrumentTimeline:Array|null, spectralCurve:object|null,
  *   frames:object[]
  * }}
  */
@@ -2131,6 +2263,7 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
   const dynamics = buildDynamics(frames);
   const emotion = buildEmotion({ key, timbre, melody, harmony, rhythm, dynamics, loudness });
   const instruments = estimateInstruments({ timbre, pitch, melody, frames });
+  const instrumentTimeline = buildInstrumentTimeline({ frames, melody, duration }, options);
   const spectralCurve = buildSpectralCurve(frames, sampleRate, hop, duration, options);
 
   return {
@@ -2142,6 +2275,7 @@ export function analyzeChannelData(channelData, sampleRate, userOptions = {}) {
     pitch,
     timbre,
     instruments,
+    instrumentTimeline,
     spectralCurve,
     loudness,
     melody,

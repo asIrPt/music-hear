@@ -3,10 +3,13 @@
 HTTP 接口保持稳定：
   GET  /health
   POST /transcribe   {"audioBase64": "...", "filename": "song.mp3"}
+  POST /instruments  {"audioBase64": "...", "filename": "song.mp3"}
+                     → 按 10 秒窗口返回乐器时间线（AudioSet AST）
 
 后端通过环境变量 ASR_BACKEND 选择：
   vosk     默认，轻量离线
   whisper  faster-whisper，可用 Demucs 先分离人声
+乐器识别默认启用，可用 INSTRUMENTS=0 关闭。
 """
 import base64
 import json
@@ -50,12 +53,39 @@ WHISPER_CONDITION = (os.environ.get("WHISPER_CONDITION") or "1").strip().lower()
 DEMUCS_MODEL = os.environ.get("DEMUCS_MODEL") or "htdemucs"
 DEMUCS_ENABLED = os.environ.get("DEMUCS", "1").strip().lower() not in ("0", "false", "no", "off")
 
+INSTRUMENTS_ENABLED = os.environ.get("INSTRUMENTS", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+INSTRUMENT_MODEL = (
+    os.environ.get("INSTRUMENT_MODEL") or "MIT/ast-finetuned-audioset-10-10-0.4593"
+)
+INSTRUMENT_WINDOW_SEC = float(os.environ.get("INSTRUMENT_WINDOW_SEC") or 10)
+INSTRUMENT_MIN_STRENGTH = float(os.environ.get("INSTRUMENT_MIN_STRENGTH") or 0.03)
+# 先用 Demucs 分轨再分类，能避免混音里被鼓和贝斯掩盖的乐器
+INSTRUMENT_STEMS_ENABLED = os.environ.get("INSTRUMENT_STEMS", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+
 VOSK_MODEL = None
 WHISPER_MODEL_INSTANCE = None
 WHISPER_DEVICE_RESOLVED = None
 MODEL_LOCK = threading.Lock()
 TRANSCRIBE_LOCK = threading.Lock()
 LOAD_ERROR = None
+
+INSTRUMENT_MODEL_INSTANCE = None
+INSTRUMENT_FEATURE_EXTRACTOR = None
+INSTRUMENT_LABELS = None
+INSTRUMENT_DEVICE_RESOLVED = None
+INSTRUMENT_LOAD_ERROR = None
+INSTRUMENT_MODEL_LOCK = threading.Lock()
+INSTRUMENT_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -298,6 +328,45 @@ def separate_vocals(input_wav: str, work_dir: str):
     return None
 
 
+def separate_stems(input_wav: str, work_dir: str):
+    """Demucs 四轨分离，返回 {'drums'|'bass'|'other'|'vocals': 路径}。"""
+    out_dir = os.path.join(work_dir, "demucs-stems")
+    os.makedirs(out_dir, exist_ok=True)
+    device = resolve_whisper_device()
+    command = [
+        sys.executable,
+        "-m",
+        "demucs.separate",
+        "-n",
+        DEMUCS_MODEL,
+        "-o",
+        out_dir,
+        "--device",
+        device,
+        input_wav,
+    ]
+    print(f"[asr] demucs stems: {' '.join(command)}", file=sys.stderr)
+    proc = subprocess.run(command, capture_output=True, timeout=1800)
+    if proc.returncode != 0:
+        message = proc.stderr.decode("utf-8", "ignore")[-800:]
+        raise RuntimeError(message or f"demucs 退出码 {proc.returncode}")
+
+    track = os.path.splitext(os.path.basename(input_wav))[0]
+    base = os.path.join(out_dir, DEMUCS_MODEL, track)
+    stems = {
+        name: os.path.join(base, f"{name}.wav")
+        for name in ("drums", "bass", "other", "vocals")
+        if os.path.isfile(os.path.join(base, f"{name}.wav"))
+    }
+    if stems:
+        return stems
+    for root, _dirs, files in os.walk(out_dir):
+        for name in ("drums", "bass", "other"):
+            if f"{name}.wav" in files:
+                stems[name] = os.path.join(root, f"{name}.wav")
+    return stems
+
+
 def transcribe_whisper_file(path, work_dir):
     model = get_whisper_model()
     input_wav = os.path.join(work_dir, "input16k.wav")
@@ -376,13 +445,390 @@ def transcribe_whisper_file(path, work_dir):
 
 
 # ---------------------------------------------------------------------------
+# 乐器时间线（AudioSet AST）
+# ---------------------------------------------------------------------------
+
+INSTRUMENT_GROUPS = {
+    "钢琴": ["Piano", "Electric piano", "Keyboard (musical)", "Organ", "Harpsichord"],
+    "弹拨乐": [
+        "Guitar",
+        "Electric guitar",
+        "Acoustic guitar",
+        "Steel guitar, slide guitar",
+        "Tapping (guitar technique)",
+        "Banjo",
+        "Mandolin",
+        "Sitar",
+        "Plucked string instrument",
+        "Zither",
+    ],
+    "贝斯": ["Bass guitar", "Double bass"],
+    "弦乐": [
+        "Violin, fiddle",
+        "Cello",
+        "Viola",
+        "String section",
+        "Bowed string instrument",
+        "Harp",
+        "Orchestra",
+    ],
+    "管乐": [
+        "Clarinet",
+        "Oboe",
+        "Bassoon",
+        "Saxophone",
+        "Trumpet",
+        "Trombone",
+        "French horn",
+        "Brass instrument",
+        "Harmonica",
+    ],
+    "笛子/长笛": ["Flute"],
+    # 只保留乐器类标签；Electronic music / Techno 等是曲风，会把整段误判成合成器
+    "合成器": ["Synthesizer", "Sampler", "Drum machine"],
+    "鼓/打击乐": [
+        "Drum kit",
+        "Drum",
+        "Snare drum",
+        "Bass drum",
+        "Hi-hat",
+        "Cymbal",
+        "Tambourine",
+        "Maracas",
+        "Gong",
+        "Wood block",
+        "Percussion",
+        "Timpani",
+    ],
+}
+INSTRUMENT_LABEL_TO_GROUP = {
+    label: group for group, labels in INSTRUMENT_GROUPS.items() for label in labels
+}
+# 曲风、场景与非乐器标签只用于展示时过滤，不参与判断
+INSTRUMENT_IGNORED_LABELS = {
+    "Music",
+    "Musical instrument",
+    "Background music",
+    "Theme music",
+    "Soundtrack music",
+    "Video game music",
+    "Music for children",
+    "New-age music",
+    "Electronic music",
+    "Electronica",
+    "Techno",
+    "House music",
+    "Scary music",
+    "Sad music",
+    "Tender music",
+    "Exciting music",
+    "Speech",
+    "Sound effect",
+    "Bang",
+}
+
+
+def get_instrument_model():
+    global INSTRUMENT_MODEL_INSTANCE
+    global INSTRUMENT_FEATURE_EXTRACTOR
+    global INSTRUMENT_LABELS
+    global INSTRUMENT_DEVICE_RESOLVED
+    global INSTRUMENT_LOAD_ERROR
+
+    if INSTRUMENT_MODEL_INSTANCE is not None:
+        return (
+            INSTRUMENT_MODEL_INSTANCE,
+            INSTRUMENT_FEATURE_EXTRACTOR,
+            INSTRUMENT_LABELS,
+            INSTRUMENT_DEVICE_RESOLVED,
+        )
+
+    with INSTRUMENT_MODEL_LOCK:
+        if INSTRUMENT_MODEL_INSTANCE is not None:
+            return (
+                INSTRUMENT_MODEL_INSTANCE,
+                INSTRUMENT_FEATURE_EXTRACTOR,
+                INSTRUMENT_LABELS,
+                INSTRUMENT_DEVICE_RESOLVED,
+            )
+        try:
+            os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+            os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+            os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+            import torch
+            from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
+
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            feature_extractor = AutoFeatureExtractor.from_pretrained(INSTRUMENT_MODEL)
+            model = (
+                AutoModelForAudioClassification.from_pretrained(INSTRUMENT_MODEL)
+                .to(device)
+                .eval()
+            )
+            INSTRUMENT_FEATURE_EXTRACTOR = feature_extractor
+            INSTRUMENT_MODEL_INSTANCE = model
+            INSTRUMENT_LABELS = model.config.id2label
+            INSTRUMENT_DEVICE_RESOLVED = device
+            INSTRUMENT_LOAD_ERROR = None
+        except Exception as exc:
+            INSTRUMENT_LOAD_ERROR = str(exc)
+            raise
+
+    return (
+        INSTRUMENT_MODEL_INSTANCE,
+        INSTRUMENT_FEATURE_EXTRACTOR,
+        INSTRUMENT_LABELS,
+        INSTRUMENT_DEVICE_RESOLVED,
+    )
+
+
+def classify_instrument_chunk(part):
+    import numpy as np
+    import torch
+
+    model, feature_extractor, labels, device = get_instrument_model()
+    inputs = feature_extractor(part, sampling_rate=16000, return_tensors="pt")
+    inputs = {key: value.to(device) for key, value in inputs.items()}
+    with torch.no_grad():
+        probs = torch.softmax(model(**inputs).logits, dim=-1)[0].cpu().numpy()
+
+    scores = {}
+    for index, probability in enumerate(probs):
+        group = INSTRUMENT_LABEL_TO_GROUP.get(labels[index])
+        if group:
+            scores[group] = scores.get(group, 0.0) + float(probability)
+    total = sum(scores.values())
+    ranked = sorted(scores.items(), key=lambda item: -item[1])
+
+    raw_labels = [
+        {"name": labels[index], "score": round(float(probs[index]), 4)}
+        for index in np.argsort(probs)[-8:][::-1]
+        if labels[index] not in INSTRUMENT_IGNORED_LABELS
+    ][:4]
+
+    if not ranked or total < INSTRUMENT_MIN_STRENGTH:
+        return {
+            "primary": "不确定",
+            "confidence": 0.0,
+            "candidates": [{"name": name, "score": 0.0} for name, _ in ranked[:3]],
+            "strength": round(total, 4),
+            "labels": raw_labels,
+        }
+
+    top = ranked[0]
+    return {
+        "primary": top[0],
+        "confidence": round(top[1] / total, 3),
+        "candidates": [
+            {"name": name, "score": round(score / total, 3)}
+            for name, score in ranked[:3]
+        ],
+        "strength": round(total, 4),
+        "labels": raw_labels,
+    }
+
+
+def classify_stems_window(stems, sample_rate, start, end):
+    """按分轨判断一个时间窗：other 轨给主奏乐器，鼓/贝斯按能量占比兜底。"""
+    import numpy as np
+
+    begin = int(start * sample_rate)
+    finish = int(end * sample_rate)
+    parts = {}
+    for name, data in stems.items():
+        segment = data[begin:finish]
+        if len(segment) >= sample_rate:
+            parts[name] = segment
+    if "other" not in parts and "drums" not in parts:
+        return None
+
+    def rms(values):
+        return float(np.sqrt(np.mean(np.asarray(values, dtype=np.float64) ** 2)))
+
+    energies = {name: rms(part) for name, part in parts.items()}
+    total_energy = sum(energies.values()) or 1e-9
+    shares = {name: value / total_energy for name, value in energies.items()}
+
+    other_result = classify_instrument_chunk(parts["other"]) if "other" in parts else None
+    drums_share = shares.get("drums", 0.0)
+    bass_share = shares.get("bass", 0.0)
+
+    result = None
+    if other_result and other_result["primary"] != "不确定":
+        result = other_result
+    elif drums_share >= 0.3 and "drums" in parts:
+        drums_result = classify_instrument_chunk(parts["drums"])
+        result = {
+            "primary": "鼓/打击乐",
+            "confidence": round(min(0.95, drums_share), 3),
+            "candidates": [{"name": "鼓/打击乐", "score": round(drums_share, 3)}],
+            "strength": drums_result["strength"],
+            "labels": drums_result["labels"],
+        }
+    elif bass_share >= 0.25 and "bass" in parts:
+        result = {
+            "primary": "贝斯",
+            "confidence": round(min(0.95, bass_share), 3),
+            "candidates": [{"name": "贝斯", "score": round(bass_share, 3)}],
+            "strength": round(bass_share, 3),
+            "labels": [],
+        }
+    else:
+        result = {
+            "primary": "不确定",
+            "confidence": 0.0,
+            "candidates": other_result["candidates"] if other_result else [],
+            "strength": other_result["strength"] if other_result else 0.0,
+            "labels": other_result["labels"] if other_result else [],
+        }
+
+    result = dict(result)
+    result["stems"] = {
+        name: round(value, 3) for name, value in shares.items() if name != "vocals"
+    }
+    return result
+
+
+def analyze_instruments(path, work_dir):
+    import numpy as np
+    import soundfile as sf
+
+    if not INSTRUMENTS_ENABLED:
+        raise RuntimeError("乐器识别已关闭（INSTRUMENTS=0）")
+
+    wav_path = os.path.join(work_dir, "instruments16k.wav")
+    run_ffmpeg_to_wav(path, wav_path, 16000, 1)
+    audio, sample_rate = sf.read(wav_path, dtype="float32")
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    duration = len(audio) / sample_rate
+    if duration <= 0:
+        raise RuntimeError("音频为空")
+
+    stems = {}
+    if DEMUCS_ENABLED and INSTRUMENT_STEMS_ENABLED:
+        try:
+            # Demucs 按 44.1kHz 立体声训练
+            demucs_input = os.path.join(work_dir, "instruments44k.wav")
+            run_ffmpeg_to_wav(path, demucs_input, 44100, 2)
+            stem_paths = separate_stems(demucs_input, work_dir)
+            for name, stem_path in stem_paths.items():
+                stem_16k = os.path.join(work_dir, f"stem-{name}-16k.wav")
+                run_ffmpeg_to_wav(stem_path, stem_16k, 16000, 1)
+                stem_audio, _ = sf.read(stem_16k, dtype="float32")
+                if stem_audio.ndim > 1:
+                    stem_audio = stem_audio.mean(axis=1)
+                stems[name] = stem_audio
+        except Exception as exc:
+            print(f"[asr] 分轨失败，回退整曲分类：{exc}", file=sys.stderr)
+            stems = {}
+
+    step = max(5.0, float(INSTRUMENT_WINDOW_SEC))
+    segments = []
+    with INSTRUMENT_LOCK:
+        for start in range(0, int(duration), int(step)):
+            end = min(duration, start + step)
+            part = audio[int(start * sample_rate) : int(end * sample_rate)]
+            if len(part) < sample_rate:
+                continue
+            result = classify_stems_window(stems, sample_rate, start, end) if stems else None
+            if result is None:
+                result = classify_instrument_chunk(part)
+            segment = {
+                "start": round(start, 1),
+                "end": round(end, 1),
+                **result,
+            }
+            last = segments[-1] if segments else None
+            if (
+                last
+                and last["primary"] == segment["primary"]
+                and abs(last["end"] - segment["start"]) < 0.6
+            ):
+                last["end"] = segment["end"]
+                last["confidence"] = max(last["confidence"], segment["confidence"])
+                if segment["strength"] > last["strength"]:
+                    last["candidates"] = segment["candidates"]
+                    last["labels"] = segment["labels"]
+                last["strength"] = max(last["strength"], segment["strength"])
+            else:
+                segments.append(segment)
+
+    known = [item for item in segments if item["primary"] != "不确定"]
+    durations = {}
+    for item in known:
+        durations[item["primary"]] = durations.get(item["primary"], 0.0) + (
+            item["end"] - item["start"]
+        )
+    total_duration = sum(durations.values())
+    ranked_groups = sorted(durations.items(), key=lambda item: -item[1])
+    if ranked_groups:
+        primary, primary_duration = ranked_groups[0]
+        instruments = {
+            "primary": primary,
+            "confidence": round(primary_duration / total_duration, 3),
+            "candidates": [
+                {
+                    "name": name,
+                    "seconds": round(seconds, 1),
+                    "score": round(seconds / total_duration, 3),
+                }
+                for name, seconds in ranked_groups[:4]
+            ],
+            "detected": [
+                name
+                for name, seconds in ranked_groups
+                if seconds / total_duration >= 0.1
+            ],
+            "source": "ast",
+        }
+    else:
+        instruments = {
+            "primary": "不确定",
+            "confidence": 0,
+            "candidates": [],
+            "detected": [],
+            "source": "ast",
+        }
+
+    return {
+        "backend": "ast",
+        "model": INSTRUMENT_MODEL,
+        "windowSec": step,
+        "duration": round(duration, 1),
+        "stems": sorted(stems.keys()),
+        "segments": segments,
+        "instruments": instruments,
+        "error": INSTRUMENT_LOAD_ERROR,
+    }
+
+
+# ---------------------------------------------------------------------------
 # HTTP 服务
 # ---------------------------------------------------------------------------
 
+def instrument_health():
+    return {
+        "enabled": INSTRUMENTS_ENABLED,
+        "model": INSTRUMENT_MODEL,
+        "loaded": INSTRUMENT_MODEL_INSTANCE is not None,
+        "device": INSTRUMENT_DEVICE_RESOLVED,
+        "windowSec": INSTRUMENT_WINDOW_SEC,
+        "minStrength": INSTRUMENT_MIN_STRENGTH,
+        "stems": DEMUCS_ENABLED and INSTRUMENT_STEMS_ENABLED,
+        "error": INSTRUMENT_LOAD_ERROR,
+    }
+
+
 def health_payload():
+    base = {
+        "ok": True,
+        "instruments": instrument_health(),
+    }
     if BACKEND == "whisper":
         return {
-            "ok": True,
+            **base,
             "backend": "faster-whisper",
             "model": WHISPER_MODEL,
             "device": WHISPER_DEVICE_RESOLVED or resolve_whisper_device(),
@@ -395,7 +841,7 @@ def health_payload():
             "error": LOAD_ERROR,
         }
     return {
-        "ok": True,
+        **base,
         "backend": "vosk",
         "model": os.path.basename(VOSK_MODEL_PATH),
         "modelPath": VOSK_MODEL_PATH,
@@ -434,7 +880,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, health_payload())
 
     def do_POST(self):
-        if self.path.split("?")[0] != "/transcribe":
+        path = self.path.split("?")[0]
+        if path not in ("/transcribe", "/instruments"):
             self._send(404, {"ok": False, "error": "Not found"})
             return
 
@@ -460,9 +907,12 @@ class Handler(BaseHTTPRequestHandler):
             with open(input_path, "wb") as handle:
                 handle.write(audio)
 
-            # 单 worker，避免并发占满显存
-            with TRANSCRIBE_LOCK:
-                result = transcribe_file(input_path, work_dir)
+            if path == "/instruments":
+                result = analyze_instruments(input_path, work_dir)
+            else:
+                # 单 worker，避免并发占满显存
+                with TRANSCRIBE_LOCK:
+                    result = transcribe_file(input_path, work_dir)
 
             self._send(200, {"ok": True, **result})
         except Exception as exc:
@@ -473,6 +923,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[asr] " + (fmt % args) + "\n")
+
+
+def preload_instruments():
+    global INSTRUMENT_LOAD_ERROR
+    try:
+        get_instrument_model()
+        print("[asr] 乐器模型加载完成", file=sys.stderr)
+    except Exception as exc:
+        INSTRUMENT_LOAD_ERROR = str(exc)
+        print(f"[asr] 乐器模型加载失败：{exc}", file=sys.stderr)
 
 
 def preload_model():
@@ -486,6 +946,9 @@ def preload_model():
     except Exception as exc:
         LOAD_ERROR = str(exc)
         print(f"[asr] 模型加载失败：{exc}", file=sys.stderr)
+    finally:
+        if INSTRUMENTS_ENABLED:
+            preload_instruments()
 
 
 def main():

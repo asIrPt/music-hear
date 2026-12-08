@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.3.2**
+> 当前版本：**0.3.4**
 
 `music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -11,7 +11,7 @@
 - **音高**：逐帧基频、音名、八度、音分偏差、音域、主导音
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
-- **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选
+- **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡
 - **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
@@ -33,11 +33,12 @@ music-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.3.2）
+├─ VERSION                  # 仓库版本（0.3.4）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
    ├─ deepseek-harness/     # DeepSeek Harness MCP 插件
+   ├─ workbuddy/            # WorkBuddy MCP 安装器
    ├─ koishi/               # Koishi 插件
    ├─ yunzai/               # Yunzai / Miao-Yunzai 插件
    ├─ nonebot2/             # NoneBot2 插件
@@ -111,7 +112,7 @@ curl.exe http://127.0.0.1:8787/health
 
 镜像内置 ffmpeg 和 `silk-wasm`，MP3 / OGG / WAV / SILK 都可以直接分析。
 
-### 本地 ASR + 歌词对齐
+### 本地 ASR + 歌词对齐 + 乐器时间线
 
 ```powershell
 # 轻量：Vosk（约 42MB 模型）
@@ -121,10 +122,11 @@ node integrations/asr/setup.mjs --start
 node integrations/asr/setup.mjs --backend whisper --start --restart
 ```
 
-安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）和 Demucs 模型；显存不足或 CUDA 不可用时自动回退 CPU。
+安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）和 Demucs 模型；显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。
 
-- `GET /health`：检查后端、模型、设备与加载状态
+- `GET /health`：检查后端、模型、设备、乐器模型加载状态
 - `POST /transcribe`：音频 Base64 → 带时间戳的识别段落
+- `POST /instruments`：音频 Base64 → 按 10 秒窗口返回乐器时间线与整曲汇总
 
 常用环境变量：
 
@@ -137,6 +139,11 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 | `WHISPER_PROMPT` | 歌词转写提示词；默认按歌词场景提示 |
 | `WHISPER_CONDITION` | `0` 关闭上下文条件，默认开启 |
 | `DEMUCS` | `0` 关闭人声分离，默认开启 |
+| `INSTRUMENTS` | `0` 关闭乐器时间线，默认开启 |
+| `INSTRUMENT_STEMS` | `0` 关闭分轨，退回整曲分类；默认开启（先 Demucs 分轨再逐轨分类） |
+| `INSTRUMENT_MODEL` | 默认 `MIT/ast-finetuned-audioset-10-10-0.4593` |
+| `INSTRUMENT_WINDOW_SEC` | 乐器分段时长，默认 `10` 秒 |
+| `INSTRUMENT_MIN_STRENGTH` | 低于该乐器概率强度的段标为“不确定”，默认 `0.03` |
 | `HF_ENDPOINT` | 默认 `https://hf-mirror.com` |
 | `LYRICS_LOOKUP` | `0` 关闭在线歌词库，默认开启 |
 | `LYRICS_LOOKUP_TIMEOUT_MS` | 歌词库请求超时，默认 `6000` |
@@ -145,6 +152,10 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 没有 LRC 时，分析服务会先按「歌手 - 歌名」查找 LRCLIB 在线歌词库；命中就直接使用带时间轴的准确歌词，找不到或超时才回退到本地 ASR。只需要歌名和歌手，不会上传音频。文件名本身也是来源，例如 `周杰伦 - 晴天.mp3`。
 
 分析服务默认读取 `ASR_URL=http://127.0.0.1:8790/transcribe`。所有 bot 和 MCP 插件默认发送 `asr: true`：没有 LRC 时先查歌词库，再自动识别歌词，并按句对齐旋律、和弦和响度。
+
+乐器时间线默认读取 `INSTRUMENTS_URL=http://127.0.0.1:8790/instruments`。服务可用时，每个 10 秒窗口单独分类并合并连续相同段，结果写入 `instrumentTimeline`；服务不可用或超时时自动回退到 JS 启发式，不影响音乐分析。
+
+服务默认先用 Demucs 把歌拆成鼓、贝斯、其他、人声四轨，再对“其他”轨判断主奏乐器、按能量占比补鼓和贝斯，避免整曲混音里吉他和琵琶被鼓声掩盖。分轨失败会自动回退到整曲分类；`INSTRUMENT_STEMS=0` 或 `DEMUCS=0` 可关闭。AudioSet 词表没有琵琶、古筝、二胡、笛子等中文标签，这些乐器最多只能落到“弹拨乐/管乐/弦乐”这一级。
 
 ASR 结果低于阈值的句子会在末尾标 `（?）`，摘要里会显示“疑似听错：N 句”；结构化结果中每行还带有 `confidence` 和 `lowConfidence` 字段，方便人工校对或前端高亮。
 
@@ -224,6 +235,41 @@ Trae 可能会给工具名加 server 前缀，例如 `music-hear_analyze_music`�
 
 修改分析内核或服务端逻辑后，运行 `node trae-plugin/build.mjs` 重新生成 `trae-plugin/server` 下的自包含文件。
 
+### WorkBuddy MCP 插件
+
+WorkBuddy 支持标准 MCP（stdio），直接复用 HTTP 分析服务，因此乐器时间线能拿到 Demucs 分轨 + AST 的结果：
+
+```powershell
+node integrations/workbuddy/setup.mjs
+```
+
+默认写入用户级配置 `~/.workbuddy/mcp.json`（Windows 为 `C:\Users\<你>\.workbuddy\mcp.json`），已有的 MCP server 会保留并自动备份。加 `--project` 写入当前仓库的 `.workbuddy/mcp.json`，`--print` 只打印配置。
+
+写入的条目：
+
+```json
+{
+  "mcpServers": {
+    "music-hear": {
+      "command": "node",
+      "args": ["<仓库绝对路径>/integrations/deepseek-harness/server.mjs"],
+      "env": {
+        "MUSIC_ANALYZER_URL": "http://127.0.0.1:8787/analyze",
+        "ASR_URL": "http://127.0.0.1:8790/transcribe"
+      }
+    }
+  }
+}
+```
+
+保存后重启 WorkBuddy 或刷新 MCP，就能在对话里让它分析本地音频：
+
+- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`、`title`、`artist`、`detail`
+- `music_analyzer_health`：检查分析服务
+- `music_analyzer_start`：本机后台启动分析服务
+
+使用前需要先启动分析服务（`node integrations/server/server.mjs` 或 `docker compose up -d`）；要拿到 AST 乐器时间线还需要本地 ASR 服务（8790）。
+
 > WAV 和 SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机安装 ffmpeg。分析完全本地完成。
 
 ## 快速开始
@@ -257,7 +303,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.3.2","ffmpeg":true}
+{"ok":true,"version":"0.3.4","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -298,7 +344,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.3.2","ffmpeg":true}
+{"ok":true,"version":"0.3.4","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -614,16 +660,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.3.2**，见根目录 `VERSION`。
+当前仓库版本 **0.3.4**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.3.2
-- `integrations/server/package.json`：0.3.2
-- `integrations/asr`：0.3.2
-- Koishi / Discord / Telegram / WeChat 适配器：0.3.2
-- Mirai 插件描述：0.3.2
-- `integrations/deepseek-harness`：0.3.2
-- `trae-plugin`：0.3.2
-- `manifest.json` / `AGENTS.md`：0.3.2
+- `package.json`（分析内核）：0.3.4
+- `integrations/server/package.json`：0.3.4
+- `integrations/asr`：0.3.4
+- Koishi / Discord / Telegram / WeChat 适配器：0.3.4
+- Mirai 插件描述：0.3.4
+- `integrations/deepseek-harness`：0.3.4
+- `integrations/workbuddy`：0.3.4
+- `trae-plugin`：0.3.4
+- `manifest.json` / `AGENTS.md`：0.3.4
 
 ## 已知限制
 

@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `music-hear` 的安装。
 
-当前版本：**0.3.2**
+当前版本：**0.3.4**
 
 ## 0. 先决条件
 
@@ -49,6 +49,8 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 ```
 
 服务监听 `http://127.0.0.1:8790`，分析服务默认 `ASR_URL` 指向它。所有 bot 与 MCP 工具默认发送 `asr: true`；ASR 不可用时会退回纯音乐分析，不会让分析失败。
+
+同一服务还提供 `POST /instruments`：按 10 秒窗口返回乐器时间线（AudioSet AST，首次约 350MB 模型）。默认先用 Demucs 分轨再逐轨分类，避免混音掩盖；分析服务默认 `INSTRUMENTS_URL` 指向它，不可用时回退 JS 启发式。`INSTRUMENTS=0` 可关闭，`INSTRUMENT_STEMS=0` 关闭分轨，`INSTRUMENT_WINDOW_SEC` 调整分段秒数。AudioSet 词表没有琵琶、古筝、二胡等中文标签，这类乐器最多只能识别到“弹拨乐/管乐/弦乐”。
 
 Whisper 后端首次安装 PyTorch（约 2.7GB）并下载 `large-v3-turbo`（约 1.6GB）；CUDA 不可用时自动回退 CPU。默认自动检测语言（`WHISPER_LANGUAGE=auto`），也可指定 `zh` / `en` / `ja` 等；另有 `ASR_BACKEND`、`WHISPER_MODEL`、`WHISPER_DEVICE`、`WHISPER_PROMPT`、`WHISPER_CONDITION=0`、`DEMUCS=0`、`ASR_LOW_CONFIDENCE`。没有 LRC 时会先按文件名（歌手 - 歌名）查 LRCLIB 在线歌词库，命中就用准确歌词，找不到再走 ASR；可用 `LYRICS_LOOKUP=0` 关闭，只发送歌名/歌手，不上传音频。ASR 结果低于阈值的句子末尾会标 `（?）`，摘要里显示“疑似听错”。唱歌识别仍建议人工校对；已有 LRC 时直接传 LRC 更准。
 
@@ -116,6 +118,18 @@ node trae-plugin/setup.mjs
 2. bot 的根目录或插件目录是什么？
 3. 分析服务跑在本机还是另一台机器？
 
+### WorkBuddy 插件
+
+WorkBuddy 支持标准 MCP（`~/.workbuddy/mcp.json` 用户级，`<项目>/.workbuddy/mcp.json` 项目级）。用仓库里的安装器写入配置：
+
+```bash
+node integrations/workbuddy/setup.mjs            # 用户级
+node integrations/workbuddy/setup.mjs --project  # 项目级
+node integrations/workbuddy/setup.mjs --print    # 只打印
+```
+
+它复用 `integrations/deepseek-harness/server.mjs`（HTTP 分析服务客户端），因此能拿到 Demucs 分轨 + AST 的乐器时间线；使用前需要分析服务（8787），乐器识别还需要 ASR 服务（8790）。写入时会保留其他 MCP server 并备份原文件。
+
 ## 2. 获取代码
 
 ```bash
@@ -145,7 +159,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.3.2","ffmpeg":true}
+{"ok":true,"version":"0.3.4","ffmpeg":true}
 ```
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
@@ -231,7 +245,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.3.2",
+  "version": "0.3.4",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/music_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -255,4 +269,4 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.3.2`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.3.4`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。

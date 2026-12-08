@@ -1090,6 +1090,14 @@ function renderOverview(result, file, elapsed) {
       `质心 ${Math.round(sc.centroid.start)}→${Math.round(sc.centroid.end)} Hz（${sc.centroid.label}）；高频 ${(sc.high.start * 100).toFixed(1)}%→${(sc.high.end * 100).toFixed(1)}%（${sc.high.label}）`,
     ]);
   }
+  if (result.instrumentTimeline && result.instrumentTimeline.length) {
+    rows.push([
+      '乐器时间线',
+      result.instrumentTimeline
+        .map((segment) => `${fmtDur(segment.start)}–${fmtDur(segment.end)} ${segment.primary}`)
+        .join('；'),
+    ]);
+  }
   els.overview.innerHTML = rows
     .map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`)
     .join('');
@@ -1158,6 +1166,8 @@ function buildAiSummary(result, file) {
         }
       : null,
     spectralCurve: result.spectralCurve || null,
+    instrumentTimeline: result.instrumentTimeline || null,
+    instrumentTimelineSource: result.instrumentTimelineSource || null,
     melody: {
       noteCount: me.noteCount,
       notesPerSecond: num(me.notesPerSecond, 2),

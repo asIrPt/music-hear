@@ -1,6 +1,6 @@
 {
   "name": "music-hear",
-  "version": "0.3.2",
+  "version": "0.3.4",
   "repository": "https://github.com/asIrPt/music-hear",
   "license": "MIT",
   "service": {
@@ -15,6 +15,10 @@
       "directory": "integrations/asr",
       "health": "http://127.0.0.1:8790/health",
       "endpoint": "http://127.0.0.1:8790/transcribe",
+      "instruments": "http://127.0.0.1:8790/instruments",
+      "instrumentModel": "MIT/ast-finetuned-audioset-10-10-0.4593",
+      "instrumentWindowSec": 10,
+      "instrumentStems": true,
       "setup": "node integrations/asr/setup.mjs --start",
       "backend": "vosk",
       "model": "vosk-model-small-cn-0.22"
