@@ -22,7 +22,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.3.6';
+const VERSION = '0.3.7';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -64,7 +64,7 @@ async function fetchHealth(endpoint, timeoutMs = 2500) {
   }
 }
 
-async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact', vocal = false) {
+async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact', vocal = false, vocalSource = 'auto') {
   const absolute = path.resolve(filePath);
   const stat = await fs.stat(absolute).catch(() => null);
   if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
@@ -116,6 +116,7 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
         asr: asr !== false,
         asrUrl,
         vocal: vocal === true,
+        vocalSource,
         title,
         artist,
         detail,
@@ -224,7 +225,11 @@ server.registerTool(
       vocal: z
         .boolean()
         .optional()
-        .describe('是否用 Demucs 分离人声并单独分析音域/颤音/气声，默认 false（开启会多花几十秒）'),
+        .describe('是否分离人声并单独分析音域/颤音/气声，默认 false（开启会多花几十秒）'),
+      vocal_source: z
+        .enum(['auto', 'mix', 'original'])
+        .optional()
+        .describe('人声来源：auto（清唱自动用原音频，默认）/ mix（强制 Demucs 分离）/ original（直接用原音频）'),
       title: z.string().optional().describe('可选，歌名；用于在线歌词库匹配，不填则从文件名解析'),
       artist: z.string().optional().describe('可选，歌手；用于在线歌词库匹配，不填则从文件名解析'),
       detail: z
@@ -233,9 +238,9 @@ server.registerTool(
         .describe('返回详细程度：compact（默认，省 token）或 full'),
     },
   },
-  async ({ file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal }) => {
+  async ({ file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source }) => {
     try {
-      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal);
+      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal, vocal_source);
       return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));

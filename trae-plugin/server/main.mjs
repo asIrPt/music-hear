@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.3.6';
+const VERSION = '0.3.7';
 
 const TOOLS = [
   {
@@ -32,7 +32,12 @@ const TOOLS = [
         },
         vocal: {
           type: 'boolean',
-          description: '是否用 Demucs 分离人声并单独分析音域/颤音/气声，默认 false（需要 ASR 服务，较慢）',
+          description: '是否分离人声并单独分析音域/颤音/气声，默认 false（需要 ASR 服务，较慢）',
+        },
+        vocal_source: {
+          type: 'string',
+          enum: ['auto', 'mix', 'original'],
+          description: '人声来源：auto（清唱自动用原音频）/ mix（Demucs 分离）/ original（原音频）',
         },
         title: {
           type: 'string',
@@ -90,6 +95,7 @@ async function callTool(name, args) {
         args && args.artist,
         args && args.detail,
         args && args.vocal,
+        args && args.vocal_source,
       );
       return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
     } catch (err) {

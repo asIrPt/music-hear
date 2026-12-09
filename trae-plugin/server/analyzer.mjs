@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './analyze-core.mjs';
 
-const VERSION = '0.3.6';
+const VERSION = '0.3.7';
 const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
 
 export async function analyzeMusic(
@@ -17,6 +17,7 @@ export async function analyzeMusic(
   artist = '',
   detail = 'compact',
   vocal = false,
+  vocalSource = 'auto',
 ) {
   if (!filePath || typeof filePath !== 'string') throw new Error('缺少 file_path');
 
@@ -45,6 +46,7 @@ export async function analyzeMusic(
     title,
     artist,
     vocal: vocal === true,
+    vocalSource,
   });
   const summary =
     detail === 'full'

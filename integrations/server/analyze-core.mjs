@@ -47,7 +47,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'music-hear/0.3.6 (+https://github.com/asIrPt/music-hear)';
+  'music-hear/0.3.7 (+https://github.com/asIrPt/music-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -323,21 +323,35 @@ function estimateVibrato(timeline) {
   for (const run of runs) {
     const duration = run[run.length - 1].time - run[0].time;
     if (duration < 0.5 || run.length < 8) continue;
+    const interval = duration / (run.length - 1);
+    if (!(interval > 0)) continue;
     // 用频率还原小数 MIDI，才能看到 100 音分以内的颤音
-    const midis = run
-      .map((point) => 69 + 12 * Math.log2(point.frequency / 440))
-      .sort((a, b) => a - b);
-    const center = midis[Math.floor(midis.length / 2)];
-    const cents = run.map((point) => (69 + 12 * Math.log2(point.frequency / 440) - center) * 100);
-    const low = cents.slice().sort((a, b) => a - b)[Math.floor(cents.length * 0.1)];
-    const high = cents.slice().sort((a, b) => a - b)[Math.floor(cents.length * 0.9)];
+    const cents = run.map((point) => {
+      const midi = 69 + 12 * Math.log2(point.frequency / 440);
+      return midi * 100;
+    });
+    const center = cents.slice().sort((a, b) => a - b)[Math.floor(cents.length / 2)];
+    const centered = cents.map((value) => value - center);
+    // 滑动平均去趋势，去掉换音和缓慢跑调，只留下 4–7Hz 的周期起伏
+    const half = Math.max(2, Math.round(0.15 / interval));
+    const residual = centered.map((value, index) => {
+      const from = Math.max(0, index - half);
+      const to = Math.min(centered.length - 1, index + half);
+      let sum = 0;
+      for (let i = from; i <= to; i++) sum += centered[i];
+      return value - sum / (to - from + 1);
+    });
+    const sortedResidual = residual.slice().sort((a, b) => a - b);
+    const low = sortedResidual[Math.floor(sortedResidual.length * 0.1)];
+    const high = sortedResidual[Math.floor(sortedResidual.length * 0.9)];
     const depth = (high - low) / 2;
+    if (depth < 5 || depth > 120) continue;
     let crossings = 0;
-    for (let i = 1; i < cents.length; i++) {
-      if ((cents[i - 1] <= 0 && cents[i] > 0) || (cents[i - 1] >= 0 && cents[i] < 0)) crossings++;
+    for (let i = 1; i < residual.length; i++) {
+      if ((residual[i - 1] <= 0 && residual[i] > 0) || (residual[i - 1] >= 0 && residual[i] < 0)) crossings++;
     }
     const rate = crossings / 2 / duration;
-    if (rate < 2.5 || rate > 10 || depth < 5) continue;
+    if (rate < 2.5 || rate > 10) continue;
     totalDuration += duration;
     weightedRate += rate * duration;
     weightedDepth += depth * duration;
@@ -347,6 +361,17 @@ function estimateVibrato(timeline) {
   const depthCents = weightedDepth / totalDuration;
   const label = depthCents >= 30 ? '明显' : depthCents >= 12 ? '轻微' : '很弱';
   return { rateHz: round(rateHz, 1), depthCents: Math.round(depthCents), label };
+}
+
+/**
+ * 按音高清晰度挑选可靠帧：优先 0.85，样本太少就逐级放宽，避免音域被噪声帧撑大。
+ */
+function selectVoicedByClarity(voiced) {
+  for (const threshold of [0.85, 0.8, 0.7, 0.6]) {
+    const filtered = voiced.filter((point) => (point.clarity ?? 1) >= threshold);
+    if (filtered.length >= Math.max(30, voiced.length * 0.1)) return filtered;
+  }
+  return voiced;
 }
 
 /**
@@ -374,8 +399,11 @@ function buildVocalProfile(analysis) {
   const breathiness = Math.max(0, Math.min(1, 1 - harmonicRatio));
   const breathLabel = breathiness >= 0.6 ? '明显' : breathiness >= 0.35 ? '轻微' : '偏少';
 
-  // 用 2%–98% 分位数取音域，避开个别倍频/噪声帧造成的假高音、假低音
-  const midiValues = voiced.map((point) => point.midi).sort((a, b) => a - b);
+  // 先按音高清晰度筛掉换气、噪声和倍频帧，再取 2%–98% 分位
+  const selected = selectVoicedByClarity(voiced);
+  const midiValues = selected
+    .map((point) => 69 + 12 * Math.log2(point.frequency / 440))
+    .sort((a, b) => a - b);
   const lowMidi = midiValues[Math.max(0, Math.floor(midiValues.length * 0.02))];
   const highMidi = midiValues[Math.min(midiValues.length - 1, Math.floor(midiValues.length * 0.98))];
   const pitchRange = {
@@ -636,6 +664,7 @@ export async function analyzeBuffer({
   artist = '',
   instruments = true,
   vocal = false,
+  vocalSource = 'auto',
   options = {},
 }) {
   if (!buffer || !buffer.length) throw new Error('音频为空');
@@ -743,6 +772,27 @@ export async function analyzeBuffer({
             source: 'ast',
           };
         }
+
+        // 人声轨能量长期占主导、其他轨很弱时，通常是清唱：乐器结论不可信
+        const cappellaSegments = segments.filter((segment) => {
+          const share = segment.stems || {};
+          return (share.vocals ?? 0) >= 0.55 && (share.other ?? 1) <= 0.2;
+        });
+        if (segments.length && cappellaSegments.length / segments.length >= 0.6) {
+          const vocalShare =
+            cappellaSegments.reduce((sum, segment) => sum + (segment.stems.vocals || 0), 0) /
+            cappellaSegments.length;
+          analysis.cappella = true;
+          analysis.instrumentTimeline = null;
+          analysis.instrumentTimelineSource = 'vocal';
+          analysis.instruments = {
+            primary: '人声（清唱）',
+            confidence: round(vocalShare, 2),
+            candidates: [],
+            detected: [],
+            source: 'vocal',
+          };
+        }
       } catch (err) {
         analysis.instrumentTimelineSource = 'heuristic';
         if (analysis.instruments) analysis.instruments.source = 'heuristic';
@@ -752,11 +802,17 @@ export async function analyzeBuffer({
     }
 
     if (vocal) {
+      // 清唱本身就是干声，直接用原音频比分离轨更准；可用 vocal_source 强制指定
+      const useOriginal = vocalSource === 'original' || (vocalSource === 'auto' && analysis.cappella);
       try {
-        const vocalFile = await extractVocals(asrBuffer, asrFilename);
-        const vocalAudio = decodeWav(Buffer.from(vocalFile.audioBase64, 'base64'));
-        const vocalAnalysis = analyzeChannelData(vocalAudio.pcm, vocalAudio.sampleRate, analysisOptions);
-        analysis.vocal = buildVocalProfile(vocalAnalysis);
+        if (useOriginal) {
+          analysis.vocal = { ...buildVocalProfile(analysis), source: 'original' };
+        } else {
+          const vocalFile = await extractVocals(asrBuffer, asrFilename);
+          const vocalAudio = decodeWav(Buffer.from(vocalFile.audioBase64, 'base64'));
+          const vocalAnalysis = analyzeChannelData(vocalAudio.pcm, vocalAudio.sampleRate, analysisOptions);
+          analysis.vocal = { ...buildVocalProfile(vocalAnalysis), source: 'separated' };
+        }
       } catch (err) {
         analysis.vocal = {
           available: false,
@@ -797,12 +853,16 @@ function buildText(result) {
   }
   if (result.instruments) {
     const ins = result.instruments;
-    const others = (ins.candidates || [])
-      .map((item) => item.name)
-      .filter((name) => name !== ins.primary)
-      .slice(0, 2);
-    const suffix = others.length ? `；候选 ${others.join('、')}` : '';
-    lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${suffix}`);
+    if (ins.source === 'vocal') {
+      lines.push('乐器：未检出伴奏（疑似清唱）');
+    } else {
+      const others = (ins.candidates || [])
+        .map((item) => item.name)
+        .filter((name) => name !== ins.primary)
+        .slice(0, 2);
+      const suffix = others.length ? `；候选 ${others.join('、')}` : '';
+      lines.push(`乐器：${ins.primary}（推测 ${Math.round(ins.confidence * 100)}%）${suffix}`);
+    }
   }
   if (result.instrumentTimeline && result.instrumentTimeline.length) {
     const items = result.instrumentTimeline.map(
@@ -929,6 +989,7 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
     spectralCurve: analysis.spectralCurve || null,
     instrumentTimeline: analysis.instrumentTimeline || null,
     instrumentTimelineSource: analysis.instrumentTimelineSource || null,
+    cappella: Boolean(analysis.cappella),
     vocal: analysis.vocal || null,
     melody: {
       noteCount: m.noteCount,
@@ -1133,6 +1194,7 @@ export function buildCompactSummary(
         }))
       : null,
     instrumentTimelineSource: analysis.instrumentTimelineSource || null,
+    cappella: Boolean(analysis.cappella),
     vocal: analysis.vocal || null,
     spectralCurve: analysis.spectralCurve
       ? {

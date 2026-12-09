@@ -46,6 +46,15 @@ WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE_TYPE") or ""
 WHISPER_LANGUAGE = (os.environ.get("WHISPER_LANGUAGE") or "auto").strip().lower()
 WHISPER_LANGUAGE_ARG = None if WHISPER_LANGUAGE in ("auto", "detect", "none", "") else WHISPER_LANGUAGE
 WHISPER_PROMPT = os.environ.get("WHISPER_PROMPT") or "Transcribe the lyrics of this song."
+# 静音或弱唱段 Whisper 常输出的固定套话，命中就丢弃
+WHISPER_BOILERPLATE = (
+    "transcription by castingwords",
+    "amara.org",
+    "字幕由",
+    "感谢观看",
+    "谢谢观看",
+    "请不吝点赞",
+)
 WHISPER_CONDITION = (os.environ.get("WHISPER_CONDITION") or "1").strip().lower() not in (
     "0",
     "false",
@@ -447,6 +456,10 @@ def transcribe_whisper_file(path, work_dir):
         text = (seg.text or "").strip()
         if not text:
             continue
+        # Whisper 在静音/弱唱段容易输出固定套话，直接丢掉
+        lowered = text.lower()
+        if any(pattern in lowered for pattern in WHISPER_BOILERPLATE):
+            continue
         words = []
         for word in seg.words or []:
             words.append(
@@ -725,9 +738,7 @@ def classify_stems_window(stems, sample_rate, start, end):
         }
 
     result = dict(result)
-    result["stems"] = {
-        name: round(value, 3) for name, value in shares.items() if name != "vocals"
-    }
+    result["stems"] = {name: round(value, 3) for name, value in shares.items()}
     return result
 
 
