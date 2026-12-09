@@ -5,6 +5,8 @@ HTTP 接口保持稳定：
   POST /transcribe   {"audioBase64": "...", "filename": "song.mp3"}
   POST /instruments  {"audioBase64": "...", "filename": "song.mp3"}
                      → 按 10 秒窗口返回乐器时间线（AudioSet AST）
+  POST /vocal        {"audioBase64": "...", "filename": "song.mp3"}
+                     → Demucs 分离人声轨，返回 16k 单声道 WAV 的 Base64
 
 后端通过环境变量 ASR_BACKEND 选择：
   vosk     默认，轻量离线
@@ -86,6 +88,8 @@ INSTRUMENT_DEVICE_RESOLVED = None
 INSTRUMENT_LOAD_ERROR = None
 INSTRUMENT_MODEL_LOCK = threading.Lock()
 INSTRUMENT_LOCK = threading.Lock()
+# Demucs 是外部进程，同一个时间只跑一个，避免显存和 CPU 争抢
+DEMUCS_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +276,19 @@ def prepare_cuda_dll_paths():
         pass
 
 
+def resolve_whisper_model():
+    """WHISPER_MODEL 是名字时，优先用 setup.mjs 下载到本地的目录，避免离线时去 Hub 查找。"""
+    name = WHISPER_MODEL
+    if os.path.isabs(name) or "/" in name or "\\" in name:
+        return name
+    local = os.path.join(
+        os.path.expanduser("~"), ".cache", "music-hear", "asr", f"faster-whisper-{name}"
+    )
+    if os.path.isfile(os.path.join(local, "model.bin")):
+        return local
+    return name
+
+
 def get_whisper_model():
     global WHISPER_MODEL_INSTANCE, WHISPER_DEVICE_RESOLVED
     with MODEL_LOCK:
@@ -279,15 +296,16 @@ def get_whisper_model():
             prepare_cuda_dll_paths()
             from faster_whisper import WhisperModel
 
+            model_source = resolve_whisper_model()
             device = resolve_whisper_device()
             compute = WHISPER_COMPUTE or ("float16" if device == "cuda" else "int8")
             try:
-                WHISPER_MODEL_INSTANCE = WhisperModel(WHISPER_MODEL, device=device, compute_type=compute)
+                WHISPER_MODEL_INSTANCE = WhisperModel(model_source, device=device, compute_type=compute)
                 WHISPER_DEVICE_RESOLVED = device
             except Exception as exc:
                 if device == "cuda":
                     print(f"[asr] CUDA 初始化失败，回退 CPU：{exc}", file=sys.stderr)
-                    WHISPER_MODEL_INSTANCE = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+                    WHISPER_MODEL_INSTANCE = WhisperModel(model_source, device="cpu", compute_type="int8")
                     WHISPER_DEVICE_RESOLVED = "cpu"
                 else:
                     raise
@@ -313,7 +331,8 @@ def separate_vocals(input_wav: str, work_dir: str):
         input_wav,
     ]
     print(f"[asr] demucs: {' '.join(command)}", file=sys.stderr)
-    proc = subprocess.run(command, capture_output=True, timeout=1800)
+    with DEMUCS_LOCK:
+        proc = subprocess.run(command, capture_output=True, timeout=1800)
     if proc.returncode != 0:
         message = proc.stderr.decode("utf-8", "ignore")[-800:]
         raise RuntimeError(message or f"demucs 退出码 {proc.returncode}")
@@ -346,7 +365,8 @@ def separate_stems(input_wav: str, work_dir: str):
         input_wav,
     ]
     print(f"[asr] demucs stems: {' '.join(command)}", file=sys.stderr)
-    proc = subprocess.run(command, capture_output=True, timeout=1800)
+    with DEMUCS_LOCK:
+        proc = subprocess.run(command, capture_output=True, timeout=1800)
     if proc.returncode != 0:
         message = proc.stderr.decode("utf-8", "ignore")[-800:]
         raise RuntimeError(message or f"demucs 退出码 {proc.returncode}")
@@ -365,6 +385,27 @@ def separate_stems(input_wav: str, work_dir: str):
             if f"{name}.wav" in files:
                 stems[name] = os.path.join(root, f"{name}.wav")
     return stems
+
+
+def extract_vocals(path, work_dir):
+    """分离人声轨并返回 16k 单声道 WAV 的 Base64，供分析服务做演唱专项分析。"""
+    if not DEMUCS_ENABLED:
+        raise RuntimeError("人声分离已关闭（DEMUCS=0）")
+    demucs_input = os.path.join(work_dir, "vocal44k.wav")
+    run_ffmpeg_to_wav(path, demucs_input, 44100, 2)
+    vocal_path = separate_vocals(demucs_input, work_dir)
+    if not vocal_path:
+        raise RuntimeError("Demucs 未输出人声轨")
+    vocal_16k = os.path.join(work_dir, "vocal16k.wav")
+    run_ffmpeg_to_wav(vocal_path, vocal_16k, 16000, 1)
+    with open(vocal_16k, "rb") as handle:
+        data = handle.read()
+    return {
+        "ok": True,
+        "filename": "vocals.wav",
+        "bytes": len(data),
+        "audioBase64": base64.b64encode(data).decode(),
+    }
 
 
 def transcribe_whisper_file(path, work_dir):
@@ -831,6 +872,7 @@ def health_payload():
             **base,
             "backend": "faster-whisper",
             "model": WHISPER_MODEL,
+            "modelPath": resolve_whisper_model(),
             "device": WHISPER_DEVICE_RESOLVED or resolve_whisper_device(),
             "demucs": DEMUCS_ENABLED,
             "demucsModel": DEMUCS_MODEL if DEMUCS_ENABLED else None,
@@ -881,7 +923,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if path not in ("/transcribe", "/instruments"):
+        if path not in ("/transcribe", "/instruments", "/vocal"):
             self._send(404, {"ok": False, "error": "Not found"})
             return
 
@@ -909,6 +951,8 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/instruments":
                 result = analyze_instruments(input_path, work_dir)
+            elif path == "/vocal":
+                result = extract_vocals(input_path, work_dir)
             else:
                 # 单 worker，避免并发占满显存
                 with TRANSCRIBE_LOCK:

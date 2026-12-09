@@ -22,13 +22,24 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
 const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.3.4';
+const VERSION = '0.3.5';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
   return value.endsWith('/analyze')
     ? `${value.slice(0, -'/analyze'.length)}/health`
     : `${value}/health`;
+}
+
+/** 只有本机地址才自动拉起服务，远程/容器地址不动 */
+function localPortOf(endpoint) {
+  try {
+    const parsed = new URL(endpoint || DEFAULT_ENDPOINT);
+    if (!['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname)) return null;
+    return Number(parsed.port) || 8787;
+  } catch {
+    return null;
+  }
 }
 
 function textResult(text) {
@@ -53,7 +64,7 @@ async function fetchHealth(endpoint, timeoutMs = 2500) {
   }
 }
 
-async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact') {
+async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, title = '', artist = '', detail = 'compact', vocal = false) {
   const absolute = path.resolve(filePath);
   const stat = await fs.stat(absolute).catch(() => null);
   if (!stat || !stat.isFile()) throw new Error(`媒体文件不存在：${absolute}`);
@@ -71,7 +82,20 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
   }
 
   const url = endpoint || DEFAULT_ENDPOINT;
-  const health = await fetchHealth(url);
+  let health = await fetchHealth(url);
+  if (!health) {
+    const port = localPortOf(url);
+    if (port) {
+      try {
+        const started = await startServer(port);
+        health = started.health;
+      } catch (err) {
+        throw new Error(
+          `分析服务不可用：${url}，自动启动失败：${err && err.message ? err.message : err}`,
+        );
+      }
+    }
+  }
   if (!health) {
     throw new Error(
       `分析服务不可用：${url}。请先调用 music_analyzer_start，或运行 docker compose up -d / node integrations/server/server.mjs`,
@@ -91,6 +115,7 @@ async function analyzeFile(filePath, lrcPath, endpoint, asr = true, asrUrl, titl
         lrc,
         asr: asr !== false,
         asrUrl,
+        vocal: vocal === true,
         title,
         artist,
         detail,
@@ -189,13 +214,17 @@ server.registerTool(
   {
     title: '分析音乐',
     description:
-      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先尝试在线歌词库，找不到再用本地 ASR 识别歌词并对齐。低置信度歌词句末会标（?）。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。',
+      '分析本地音频/视频文件的调性、旋律、和声、节奏、音色与情感；没有 LRC 时先尝试在线歌词库，找不到再用本地 ASR 识别歌词并对齐。低置信度歌词句末会标（?）。默认用 Demucs 分离人声并单独分析音域、颤音、气声与演唱情感。支持 WAV、SILK、MP3、OGG 以及 MP4/MOV/MKV/WEBM 等视频容器（自动抽音轨）。',
     inputSchema: {
       file_path: z.string().describe('音频/视频文件的绝对路径，例如 D:/music/song.mp3 或 D:/video/clip.mp4'),
       lrc_path: z.string().optional().describe('可选，LRC 歌词文件的绝对路径'),
       endpoint: z.string().optional().describe('可选，分析服务地址'),
       asr: z.boolean().optional().describe('没有 LRC 时是否调用 ASR 识别歌词，默认 true'),
       asr_url: z.string().optional().describe('可选，ASR 服务地址，默认 http://127.0.0.1:8790/transcribe'),
+      vocal: z
+        .boolean()
+        .optional()
+        .describe('是否用 Demucs 分离人声并单独分析音域/颤音/气声，默认 false（开启会多花几十秒）'),
       title: z.string().optional().describe('可选，歌名；用于在线歌词库匹配，不填则从文件名解析'),
       artist: z.string().optional().describe('可选，歌手；用于在线歌词库匹配，不填则从文件名解析'),
       detail: z
@@ -204,9 +233,9 @@ server.registerTool(
         .describe('返回详细程度：compact（默认，省 token）或 full'),
     },
   },
-  async ({ file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail }) => {
+  async ({ file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal }) => {
     try {
-      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail);
+      const data = await analyzeFile(file_path, lrc_path, endpoint, asr, asr_url, title, artist, detail, vocal);
       return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
     } catch (err) {
       return errorResult(err && err.message ? err.message : String(err));

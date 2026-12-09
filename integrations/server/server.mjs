@@ -24,7 +24,7 @@ import { analyzeBuffer, buildSummary, buildCompactSummary, hasFfmpeg } from './a
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const VERSION = '0.3.4';
+const VERSION = '0.3.5';
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 
@@ -99,6 +99,7 @@ const server = http.createServer(async (req, res) => {
       title: payload.title || '',
       artist: payload.artist || '',
       instruments: payload.instruments !== false,
+      vocal: payload.vocal === true,
       options: payload.options || {},
     });
     const detail = payload.detail === 'compact' ? 'compact' : 'full';

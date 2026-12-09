@@ -34,6 +34,8 @@ const DEFAULT_ASR_URL = process.env.ASR_URL || 'http://127.0.0.1:8790/transcribe
 const INSTRUMENTS_ENABLED = (process.env.INSTRUMENTS ?? '1') !== '0';
 const INSTRUMENTS_URL = process.env.INSTRUMENTS_URL || 'http://127.0.0.1:8790/instruments';
 const INSTRUMENTS_TIMEOUT_MS = Number(process.env.INSTRUMENTS_TIMEOUT_MS) || 300000;
+const VOCAL_URL = process.env.VOCAL_URL || 'http://127.0.0.1:8790/vocal';
+const VOCAL_TIMEOUT_MS = Number(process.env.VOCAL_TIMEOUT_MS) || 300000;
 const LOW_CONFIDENCE_THRESHOLD = (() => {
   const value = Number(process.env.ASR_LOW_CONFIDENCE);
   return Number.isFinite(value) && value > 0 && value <= 1 ? value : 0.85;
@@ -46,7 +48,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'music-hear/0.3.4 (+https://github.com/asIrPt/music-hear)';
+  'music-hear/0.3.5 (+https://github.com/asIrPt/music-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -259,6 +261,144 @@ async function classifyInstruments(buffer, filename, url = INSTRUMENTS_URL) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function extractVocals(buffer, filename, url = VOCAL_URL) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), VOCAL_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        audioBase64: buffer.toString('base64'),
+        filename,
+      }),
+    });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || '人声分离返回异常');
+    if (!data.audioBase64) throw new Error('人声分离未返回音频');
+    return data;
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error(`人声分离超时（${Math.round(VOCAL_TIMEOUT_MS / 1000)} 秒）`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function round(value, digits = 2) {
+  return Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
+}
+
+function noteFromMidi(midi) {
+  const index = ((Math.round(midi) % 12) + 12) % 12;
+  const octave = Math.floor(Math.round(midi) / 12) - 1;
+  return `${NOTE_NAMES[index]}${octave}`;
+}
+
+function estimateVibrato(timeline) {
+  const runs = [];
+  let current = [];
+  let lastTime = null;
+  for (const point of timeline) {
+    if (point.voiced && point.frequency > 0) {
+      if (lastTime != null && point.time - lastTime > 0.08) {
+        if (current.length) runs.push(current);
+        current = [];
+      }
+      current.push(point);
+      lastTime = point.time;
+    } else {
+      lastTime = null;
+    }
+  }
+  if (current.length) runs.push(current);
+
+  let totalDuration = 0;
+  let weightedRate = 0;
+  let weightedDepth = 0;
+  for (const run of runs) {
+    const duration = run[run.length - 1].time - run[0].time;
+    if (duration < 0.5 || run.length < 8) continue;
+    // 用频率还原小数 MIDI，才能看到 100 音分以内的颤音
+    const midis = run
+      .map((point) => 69 + 12 * Math.log2(point.frequency / 440))
+      .sort((a, b) => a - b);
+    const center = midis[Math.floor(midis.length / 2)];
+    const cents = run.map((point) => (69 + 12 * Math.log2(point.frequency / 440) - center) * 100);
+    const low = cents.slice().sort((a, b) => a - b)[Math.floor(cents.length * 0.1)];
+    const high = cents.slice().sort((a, b) => a - b)[Math.floor(cents.length * 0.9)];
+    const depth = (high - low) / 2;
+    let crossings = 0;
+    for (let i = 1; i < cents.length; i++) {
+      if ((cents[i - 1] <= 0 && cents[i] > 0) || (cents[i - 1] >= 0 && cents[i] < 0)) crossings++;
+    }
+    const rate = crossings / 2 / duration;
+    if (rate < 2.5 || rate > 10 || depth < 5) continue;
+    totalDuration += duration;
+    weightedRate += rate * duration;
+    weightedDepth += depth * duration;
+  }
+  if (!totalDuration) return null;
+  const rateHz = weightedRate / totalDuration;
+  const depthCents = weightedDepth / totalDuration;
+  const label = depthCents >= 30 ? '明显' : depthCents >= 12 ? '轻微' : '很弱';
+  return { rateHz: round(rateHz, 1), depthCents: Math.round(depthCents), label };
+}
+
+/**
+ * 从人声轨的通用分析结果里提取演唱指标。
+ */
+function buildVocalProfile(analysis) {
+  const pitch = analysis.pitch || {};
+  const voiced = (pitch.timeline || []).filter((point) => point.voiced && point.frequency > 0);
+  const voicedRatio = pitch.voicedRatio || 0;
+  const medianHz = pitch.medianFrequency || 0;
+
+  // 纯音乐的人声轨里往往是乐器串音：持续发声比例低，或音高超出人声常见范围
+  if (!voiced.length || voicedRatio < 0.3 || medianHz < 80 || medianHz > 600) {
+    return {
+      available: false,
+      reason: '未检测到明显人声',
+      voicedRatio: round(voicedRatio, 3),
+      medianHz: round(medianHz, 1),
+    };
+  }
+
+  const medianMidi = 69 + 12 * Math.log2(Math.max(medianHz, 1) / 440);
+  const gender = medianHz < 165 ? '男声' : medianHz > 215 ? '女声' : '中性/未定';
+  const harmonicRatio = analysis.timbre ? analysis.timbre.harmonicRatio || 0 : 0;
+  const breathiness = Math.max(0, Math.min(1, 1 - harmonicRatio));
+  const breathLabel = breathiness >= 0.6 ? '明显' : breathiness >= 0.35 ? '轻微' : '偏少';
+
+  // 用 2%–98% 分位数取音域，避开个别倍频/噪声帧造成的假高音、假低音
+  const midiValues = voiced.map((point) => point.midi).sort((a, b) => a - b);
+  const lowMidi = midiValues[Math.max(0, Math.floor(midiValues.length * 0.02))];
+  const highMidi = midiValues[Math.min(midiValues.length - 1, Math.floor(midiValues.length * 0.98))];
+  const pitchRange = {
+    low: noteFromMidi(lowMidi),
+    high: noteFromMidi(highMidi),
+    semitones: Math.round(highMidi - lowMidi),
+  };
+
+  return {
+    available: true,
+    durationSec: round(analysis.duration, 1),
+    gender,
+    medianHz: round(medianHz, 1),
+    medianNote: noteFromMidi(medianMidi),
+    pitchRange,
+    voicedRatio: round(pitch.voicedRatio, 3),
+    vibrato: estimateVibrato(pitch.timeline || []),
+    breathiness: round(breathiness, 2),
+    breathLabel,
+    dynamicRangeDb: round(analysis.loudness ? analysis.loudness.dynamicRangeDb : null, 1),
+    emotion: analysis.emotion ? analysis.emotion.primary : null,
+  };
 }
 
 function segmentsToLRC(segments) {
@@ -496,6 +636,7 @@ export async function analyzeBuffer({
   title = '',
   artist = '',
   instruments = true,
+  vocal = false,
   options = {},
 }) {
   if (!buffer || !buffer.length) throw new Error('音频为空');
@@ -611,6 +752,20 @@ export async function analyzeBuffer({
       analysis.instruments.source = 'heuristic';
     }
 
+    if (vocal) {
+      try {
+        const vocalFile = await extractVocals(asrBuffer, asrFilename);
+        const vocalAudio = decodeWav(Buffer.from(vocalFile.audioBase64, 'base64'));
+        const vocalAnalysis = analyzeChannelData(vocalAudio.pcm, vocalAudio.sampleRate, analysisOptions);
+        analysis.vocal = buildVocalProfile(vocalAnalysis);
+      } catch (err) {
+        analysis.vocal = {
+          available: false,
+          error: err && err.message ? err.message : String(err),
+        };
+      }
+    }
+
     return { analysis, alignment, asr: asrResult, lyricsLookup };
   } finally {
     await unlink(inputPath).catch(() => {});
@@ -655,6 +810,22 @@ function buildText(result) {
       (segment) => `${fmtDuration(segment.start)}–${fmtDuration(segment.end)} ${segment.primary}`,
     );
     lines.push(`乐器时间线：${items.join('；')}`);
+  }
+  if (result.vocal) {
+    const v = result.vocal;
+    if (v.available) {
+      const range = v.pitchRange
+        ? ` · 音域 ${v.pitchRange.low}–${v.pitchRange.high}（${v.pitchRange.semitones} 半音）`
+        : '';
+      const vibrato = v.vibrato
+        ? ` · 颤音 ${v.vibrato.rateHz} Hz/${v.vibrato.depthCents} 音分（${v.vibrato.label}）`
+        : ' · 颤音不明显';
+      lines.push(
+        `人声：${v.gender} · 平均 ${v.medianNote}（${v.medianHz} Hz）${range}${vibrato} · 气声${v.breathLabel}`,
+      );
+    } else if (v.error) {
+      lines.push(`人声：分离失败（${v.error}）`);
+    }
   }
   if (result.spectralCurve) {
     const sc = result.spectralCurve;
@@ -759,6 +930,7 @@ export function buildSummary(analysis, alignment, filename = 'audio', asr = null
     spectralCurve: analysis.spectralCurve || null,
     instrumentTimeline: analysis.instrumentTimeline || null,
     instrumentTimelineSource: analysis.instrumentTimelineSource || null,
+    vocal: analysis.vocal || null,
     melody: {
       noteCount: m.noteCount,
       notesPerSecond: num(m.notesPerSecond, 2),
@@ -962,6 +1134,7 @@ export function buildCompactSummary(
         }))
       : null,
     instrumentTimelineSource: analysis.instrumentTimelineSource || null,
+    vocal: analysis.vocal || null,
     spectralCurve: analysis.spectralCurve
       ? {
           windowSec: analysis.spectralCurve.windowSec,

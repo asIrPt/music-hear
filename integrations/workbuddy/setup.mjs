@@ -21,8 +21,9 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..');
 const MCP_DIR = path.join(REPO_ROOT, 'integrations', 'deepseek-harness');
+const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const SERVER_PATH = path.join(MCP_DIR, 'server.mjs').replace(/\\/g, '/');
-const VERSION = '0.3.4';
+const VERSION = '0.3.5';
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -105,6 +106,23 @@ if (!fs.existsSync(marker)) {
   dependenciesInstalled = true;
 }
 
+// 分析服务本身的依赖也一并装好，否则第一次分析还要手动 npm install
+let serverDependenciesInstalled = false;
+let serverDependencyWarning = null;
+const serverMarker = path.join(SERVER_DIR, 'node_modules', 'silk-wasm');
+if (!fs.existsSync(serverMarker)) {
+  const result = spawnSync(
+    process.platform === 'win32' ? 'npm.cmd' : 'npm',
+    ['install', '--no-audit', '--no-fund'],
+    { cwd: SERVER_DIR, stdio: 'inherit' },
+  );
+  if (result.error || result.status !== 0) {
+    serverDependencyWarning = `分析服务依赖安装失败，请手动运行：cd ${SERVER_DIR} && npm install`;
+  } else {
+    serverDependenciesInstalled = true;
+  }
+}
+
 let existing = {};
 if (fs.existsSync(outPath)) {
   try {
@@ -151,9 +169,11 @@ printJson({
   endpoint,
   asrUrl,
   dependenciesInstalled,
+  serverDependenciesInstalled,
+  ...(serverDependencyWarning ? { warning: serverDependencyWarning } : {}),
   nextSteps: [
     '重启 WorkBuddy，或在 MCP 设置里刷新该服务器',
-    '确认分析服务已启动：node integrations/server/server.mjs',
+    '直接让它分析音频即可：分析服务没启动时插件会自动拉起（首次约几秒）',
     '对 WorkBuddy 说：分析 D:/music/song.mp3 的调性和情感',
   ],
   notes: [

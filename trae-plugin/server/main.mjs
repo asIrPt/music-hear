@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.3.4';
+const VERSION = '0.3.5';
 
 const TOOLS = [
   {
@@ -29,6 +29,10 @@ const TOOLS = [
         asr_url: {
           type: 'string',
           description: '可选，ASR 服务地址，默认 http://127.0.0.1:8790/transcribe',
+        },
+        vocal: {
+          type: 'boolean',
+          description: '是否用 Demucs 分离人声并单独分析音域/颤音/气声，默认 false（需要 ASR 服务，较慢）',
         },
         title: {
           type: 'string',
@@ -85,6 +89,7 @@ async function callTool(name, args) {
         args && args.title,
         args && args.artist,
         args && args.detail,
+        args && args.vocal,
       );
       return textResult(`${data.text}\n\n${JSON.stringify(data.result)}`);
     } catch (err) {

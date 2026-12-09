@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.3.4**
+> 当前版本：**0.3.5**
 
 `music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -12,6 +12,7 @@
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
 - **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡
+- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析推测性别、音域、平均音高、颤音、气声比例与演唱情感；纯音乐会被判定为“未检测到明显人声”
 - **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
@@ -33,7 +34,7 @@ music-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.3.4）
+├─ VERSION                  # 仓库版本（0.3.5）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -127,6 +128,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 - `GET /health`：检查后端、模型、设备、乐器模型加载状态
 - `POST /transcribe`：音频 Base64 → 带时间戳的识别段落
 - `POST /instruments`：音频 Base64 → 按 10 秒窗口返回乐器时间线与整曲汇总
+- `POST /vocal`：音频 Base64 → Demucs 分离人声轨，返回 16k 单声道 WAV 的 Base64
 
 常用环境变量：
 
@@ -144,6 +146,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 | `INSTRUMENT_MODEL` | 默认 `MIT/ast-finetuned-audioset-10-10-0.4593` |
 | `INSTRUMENT_WINDOW_SEC` | 乐器分段时长，默认 `10` 秒 |
 | `INSTRUMENT_MIN_STRENGTH` | 低于该乐器概率强度的段标为“不确定”，默认 `0.03` |
+| `VOCAL_URL` | 人声分离地址，默认 `http://127.0.0.1:8790/vocal` |
 | `HF_ENDPOINT` | 默认 `https://hf-mirror.com` |
 | `LYRICS_LOOKUP` | `0` 关闭在线歌词库，默认开启 |
 | `LYRICS_LOOKUP_TIMEOUT_MS` | 歌词库请求超时，默认 `6000` |
@@ -189,7 +192,9 @@ node setup.mjs
 - `mcp__music-hear__music_analyzer_health`
 - `mcp__music-hear__music_analyzer_start`
 
-`analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`。没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。`detail` 默认 `compact`：只返回摘要、全局特征和歌词时间轴；传 `full` 才返回完整字段。纯音乐没有歌词时会返回按时间窗汇总的特征。
+`analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）。没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。`detail` 默认 `compact`：只返回摘要、全局特征和歌词时间轴；传 `full` 才返回完整字段。纯音乐没有歌词时会返回按时间窗汇总的特征。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标。
+
+`setup.mjs` 会同时安装 `integrations/server` 的依赖；分析服务没启动时，`analyze_music` 会自动在本机拉起 8787（远程地址不会）。
 
 ### Trae IDE 插件
 
@@ -211,7 +216,7 @@ node trae-plugin/setup.mjs
 
 工具：
 
-- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`（默认 `compact`）
+- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`（默认 `compact`）、`vocal`（默认 false）
 - `music_analyzer_health`：检查 ffmpeg / Node 状态
 
 ASR 服务启动后，插件会在没有 LRC 时自动识别歌词并逐句对齐；未启动时仍会返回音乐分析，只是没有歌词。
@@ -264,11 +269,11 @@ node integrations/workbuddy/setup.mjs
 
 保存后重启 WorkBuddy 或刷新 MCP，就能在对话里让它分析本地音频：
 
-- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`、`title`、`artist`、`detail`
+- `analyze_music`：参数 `file_path`，可选 `lrc_path`、`asr`、`title`、`artist`、`detail`、`vocal`（默认 false）
 - `music_analyzer_health`：检查分析服务
 - `music_analyzer_start`：本机后台启动分析服务
 
-使用前需要先启动分析服务（`node integrations/server/server.mjs` 或 `docker compose up -d`）；要拿到 AST 乐器时间线还需要本地 ASR 服务（8790）。
+使用前不需要手动启动分析服务：安装器会同时装好 MCP 与 `integrations/server` 的依赖，`analyze_music` 发现 8787 没启动时会在本机自动拉起（只对 `127.0.0.1` / `localhost` 生效，远程地址不会）。要拿到 AST 乐器时间线和人声分析，仍需本地 ASR 服务（8790）。
 
 > WAV 和 SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机安装 ffmpeg。分析完全本地完成。
 
@@ -303,7 +308,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.3.4","ffmpeg":true}
+{"ok":true,"version":"0.3.5","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -344,7 +349,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.3.4","ffmpeg":true}
+{"ok":true,"version":"0.3.5","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -371,6 +376,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 | `title` / `artist` | 否 | 歌名与歌手；用于在线歌词库匹配，不填则从文件名解析 |
 | `asr` | 否 | `true` 时在没有 LRC 的情况下使用 ASR |
 | `detail` | 否 | `compact` 返回省 token 的精简结果，`full` 返回完整字段 |
+| `vocal` | 否 | `true` 时分离人声并输出 `vocal` 演唱指标，默认关闭（需要 ASR 服务） |
 | `options` | 否 | 分析参数，通常不用改 |
 
 响应：
@@ -660,17 +666,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.3.4**，见根目录 `VERSION`。
+当前仓库版本 **0.3.5**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.3.4
-- `integrations/server/package.json`：0.3.4
-- `integrations/asr`：0.3.4
-- Koishi / Discord / Telegram / WeChat 适配器：0.3.4
-- Mirai 插件描述：0.3.4
-- `integrations/deepseek-harness`：0.3.4
-- `integrations/workbuddy`：0.3.4
-- `trae-plugin`：0.3.4
-- `manifest.json` / `AGENTS.md`：0.3.4
+- `package.json`（分析内核）：0.3.5
+- `integrations/server/package.json`：0.3.5
+- `integrations/asr`：0.3.5
+- Koishi / Discord / Telegram / WeChat 适配器：0.3.5
+- Mirai 插件描述：0.3.5
+- `integrations/deepseek-harness`：0.3.5
+- `integrations/workbuddy`：0.3.5
+- `trae-plugin`：0.3.5
+- `manifest.json` / `AGENTS.md`：0.3.5
 
 ## 已知限制
 

@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(HERE, 'server.mjs').replace(/\\/g, '/');
-const VERSION = '0.3.4';
+const VERSION = '0.3.5';
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -97,6 +97,21 @@ try {
     depsInstalled = true;
   }
 
+  // 分析服务的依赖同样装好，配合 analyze_music 自动拉起
+  const serverDir = path.join(HERE, '..', 'server');
+  let serverDepsInstalled = false;
+  if (!fs.existsSync(path.join(serverDir, 'node_modules', 'silk-wasm'))) {
+    const result = spawnSync(
+      process.platform === 'win32' ? 'npm.cmd' : 'npm',
+      ['install', '--no-audit', '--no-fund'],
+      { cwd: serverDir, stdio: 'inherit' },
+    );
+    if (result.error || result.status !== 0) {
+      throw new Error('安装分析服务依赖失败，请在 integrations/server 运行 npm install');
+    }
+    serverDepsInstalled = true;
+  }
+
   if (args.out) {
     fs.writeFileSync(path.resolve(args.out), `${JSON.stringify(config, null, 2)}\n`, 'utf8');
   }
@@ -110,6 +125,7 @@ try {
     endpoint,
     asrUrl,
     dependenciesInstalled: depsInstalled,
+    serverDependenciesInstalled: serverDepsInstalled,
     out: args.out ? path.resolve(args.out) : null,
     config,
     yaml,
