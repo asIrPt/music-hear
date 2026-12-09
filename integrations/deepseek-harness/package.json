@@ -1,6 +1,6 @@
 {
   "name": "music-hear-deepseek-harness",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "private": true,
   "type": "module",
   "description": "DeepSeek Harness (dsh) MCP plugin for music-hear",

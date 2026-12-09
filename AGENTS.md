@@ -2,7 +2,7 @@
 
 面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `music-hear` 的安装。
 
-当前版本：**0.3.5**
+当前版本：**0.3.6**
 
 ## 0. 先决条件
 
@@ -54,7 +54,7 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 
 `POST /vocal` 用 Demucs 分离人声轨并返回 16k 单声道 WAV 的 Base64；分析服务在 `vocal: true` 时调用它，输出性别、音域、平均音高、颤音、气声与演唱情感。纯音乐会被判定为“未检测到明显人声”。`VOCAL_URL` 可改地址，`DEMUCS=0` 会关闭。
 
-Whisper 后端首次安装 PyTorch（约 2.7GB）并下载 `large-v3-turbo`（约 1.6GB）；CUDA 不可用时自动回退 CPU。默认自动检测语言（`WHISPER_LANGUAGE=auto`），也可指定 `zh` / `en` / `ja` 等；另有 `ASR_BACKEND`、`WHISPER_MODEL`、`WHISPER_DEVICE`、`WHISPER_PROMPT`、`WHISPER_CONDITION=0`、`DEMUCS=0`、`ASR_LOW_CONFIDENCE`。没有 LRC 时会先按文件名（歌手 - 歌名）查 LRCLIB 在线歌词库，命中就用准确歌词，找不到再走 ASR；可用 `LYRICS_LOOKUP=0` 关闭，只发送歌名/歌手，不上传音频。ASR 结果低于阈值的句子末尾会标 `（?）`，摘要里显示“疑似听错”。唱歌识别仍建议人工校对；已有 LRC 时直接传 LRC 更准。
+Whisper 后端首次安装 PyTorch（约 2.7GB）并下载 `large-v3-turbo`（约 1.6GB），同时预下载 Demucs 权重（`htdemucs`，约 80MB，缓存在 `~/.cache/torch/hub/checkpoints`）；CUDA 不可用时自动回退 CPU。默认自动检测语言（`WHISPER_LANGUAGE=auto`），也可指定 `zh` / `en` / `ja` 等；另有 `ASR_BACKEND`、`WHISPER_MODEL`、`WHISPER_DEVICE`、`WHISPER_PROMPT`、`WHISPER_CONDITION=0`、`DEMUCS=0`、`ASR_LOW_CONFIDENCE`。没有 LRC 时会先按文件名（歌手 - 歌名）查 LRCLIB 在线歌词库，命中就用准确歌词，找不到再走 ASR；可用 `LYRICS_LOOKUP=0` 关闭，只发送歌名/歌手，不上传音频。ASR 结果低于阈值的句子末尾会标 `（?）`，摘要里显示“疑似听错”。唱歌识别仍建议人工校对；已有 LRC 时直接传 LRC 更准。
 
 ### DeepSeek Harness（dsh）
 
@@ -161,7 +161,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.3.5","ffmpeg":true}
+{"ok":true,"version":"0.3.6","ffmpeg":true}
 ```
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
@@ -247,7 +247,7 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.3.5",
+  "version": "0.3.6",
   "bot": "nonebot2",
   "target": "/opt/mybot/plugins/music_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
@@ -271,4 +271,4 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.3.5`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.3.6`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。

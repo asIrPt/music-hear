@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.3.5**
+> 当前版本：**0.3.6**
 
 `music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -34,7 +34,7 @@ music-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.3.5）
+├─ VERSION                  # 仓库版本（0.3.6）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -123,7 +123,7 @@ node integrations/asr/setup.mjs --start
 node integrations/asr/setup.mjs --backend whisper --start --restart
 ```
 
-安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）和 Demucs 模型；显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。
+安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）；Demucs 权重（`htdemucs`，约 80MB）也会在这一步预下载到 `~/.cache/torch/hub/checkpoints`，不再等到第一次分离时才拉。显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。
 
 - `GET /health`：检查后端、模型、设备、乐器模型加载状态
 - `POST /transcribe`：音频 Base64 → 带时间戳的识别段落
@@ -308,7 +308,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.3.5","ffmpeg":true}
+{"ok":true,"version":"0.3.6","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -349,7 +349,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.3.5","ffmpeg":true}
+{"ok":true,"version":"0.3.6","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -666,17 +666,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.3.5**，见根目录 `VERSION`。
+当前仓库版本 **0.3.6**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.3.5
-- `integrations/server/package.json`：0.3.5
-- `integrations/asr`：0.3.5
-- Koishi / Discord / Telegram / WeChat 适配器：0.3.5
-- Mirai 插件描述：0.3.5
-- `integrations/deepseek-harness`：0.3.5
-- `integrations/workbuddy`：0.3.5
-- `trae-plugin`：0.3.5
-- `manifest.json` / `AGENTS.md`：0.3.5
+- `package.json`（分析内核）：0.3.6
+- `integrations/server/package.json`：0.3.6
+- `integrations/asr`：0.3.6
+- Koishi / Discord / Telegram / WeChat 适配器：0.3.6
+- Mirai 插件描述：0.3.6
+- `integrations/deepseek-harness`：0.3.6
+- `integrations/workbuddy`：0.3.6
+- `trae-plugin`：0.3.6
+- `manifest.json` / `AGENTS.md`：0.3.6
 
 ## 已知限制
 

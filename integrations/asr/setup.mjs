@@ -63,6 +63,7 @@ const whisperLanguage = args.language || process.env.WHISPER_LANGUAGE || 'auto';
 const demucsEnabled = !args['no-demucs'];
 const demucsModel = args['demucs-model'] || process.env.DEMUCS_MODEL || 'htdemucs';
 const desiredBackend = whisperBackend ? 'faster-whisper' : 'vosk';
+let demucsModelReady = false;
 
 if (args.help) {
   console.log(`本地 ASR 安装器
@@ -185,6 +186,19 @@ async function main() {
         console.error(`[asr] Whisper 模型下载失败，启动后会自动重试：${err.message}`);
       }
     }
+    // Demucs 权重默认在首次分离时才下载，这里提前拉好，避免第一次分析卡住或离线失败
+    if (!args['skip-model'] && demucsEnabled) {
+      const demucsCode =
+        'from demucs.pretrained import get_model\n' +
+        `get_model(${JSON.stringify(demucsModel)})\n` +
+        'print("demucs model ready")';
+      try {
+        run(PYTHON, ['-c', demucsCode], HERE);
+        demucsModelReady = true;
+      } catch (err) {
+        console.error(`[asr] Demucs 模型下载失败，首次分离时会自动重试：${err.message}`);
+      }
+    }
   } else {
     run(PYTHON, ['-m', 'pip', 'install', '-q', '-r', path.join(HERE, 'requirements.txt')], HERE);
     if (!args['skip-model'] && !hasModel()) {
@@ -269,6 +283,7 @@ async function main() {
     device: whisperBackend ? whisperDevice : null,
     language: whisperBackend ? whisperLanguage : 'zh',
     demucs: whisperBackend ? demucsEnabled : null,
+    demucsModelReady: whisperBackend && demucsEnabled ? demucsModelReady : null,
     modelReady: whisperBackend ? Boolean(health && health.loaded) : hasModel(),
     started,
     health,
