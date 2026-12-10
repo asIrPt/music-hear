@@ -36,6 +36,7 @@ const INSTRUMENTS_URL = process.env.INSTRUMENTS_URL || 'http://127.0.0.1:8790/in
 const INSTRUMENTS_TIMEOUT_MS = Number(process.env.INSTRUMENTS_TIMEOUT_MS) || 300000;
 const VOCAL_URL = process.env.VOCAL_URL || 'http://127.0.0.1:8790/vocal';
 const VOCAL_TIMEOUT_MS = Number(process.env.VOCAL_TIMEOUT_MS) || 300000;
+const VOCAL_WINDOW_SEC = Math.min(30, Math.max(5, Number(process.env.VOCAL_WINDOW_SEC) || 10));
 const LOW_CONFIDENCE_THRESHOLD = (() => {
   const value = Number(process.env.ASR_LOW_CONFIDENCE);
   return Number.isFinite(value) && value > 0 && value <= 1 ? value : 0.85;
@@ -48,7 +49,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'music-hear/0.3.7 (+https://github.com/asIrPt/music-hear)';
+  'music-hear/0.3.9 (+https://github.com/asIrPt/music-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -376,6 +377,152 @@ function selectVoicedByClarity(voiced) {
 }
 
 /**
+ * 按时间窗判断男声/女声/合唱。
+ * 合唱的判据：同一窗口里同时存在两个相距 ≥7 个半音的稳定音高簇，且各占 20% 以上。
+ */
+function buildVocalTimeline(timeline, duration) {
+  if (!Array.isArray(timeline) || !timeline.length || !(duration > 0)) return null;
+
+  const buckets = new Map();
+  for (const point of timeline) {
+    const index = Math.floor(point.time / VOCAL_WINDOW_SEC);
+    const bucket = buckets.get(index) || { total: 0, midis: [] };
+    bucket.total += 1;
+    if (point.voiced && point.frequency > 0) {
+      bucket.midis.push(69 + 12 * Math.log2(point.frequency / 440));
+    }
+    buckets.set(index, bucket);
+  }
+
+  // 先收集每个窗口的音高统计，再决定“男/女”是绝对判断还是相对聚类
+  const stats = [];
+  for (let index = 0; index * VOCAL_WINDOW_SEC < duration; index += 1) {
+    const start = index * VOCAL_WINDOW_SEC;
+    const end = Math.min(duration, start + VOCAL_WINDOW_SEC);
+    const bucket = buckets.get(index);
+    if (!bucket || !bucket.midis.length) {
+      stats.push({ start, end, type: '无人声', confidence: 0 });
+      continue;
+    }
+    const voicedRatio = bucket.midis.length / Math.max(1, bucket.total);
+    if (voicedRatio < 0.2) {
+      stats.push({ start, end, type: '无人声', confidence: round(voicedRatio, 2) });
+      continue;
+    }
+
+    const sorted = bucket.midis.slice().sort((a, b) => a - b);
+    const medianMidi = sorted[Math.floor(sorted.length / 2)];
+    const medianHz = 440 * 2 ** ((medianMidi - 69) / 12);
+
+    const histogram = new Map();
+    for (const midi of bucket.midis) {
+      const key = Math.round(midi);
+      histogram.set(key, (histogram.get(key) || 0) + 1);
+    }
+    const peaks = [...histogram.entries()].sort((a, b) => b[1] - a[1]);
+    const top = peaks[0];
+    const second = peaks.find(([key]) => {
+      const gap = Math.abs(key - top[0]);
+      return gap >= 7 && gap <= 16;
+    });
+    const topShare = top[1] / bucket.midis.length;
+    const secondShare = second ? second[1] / bucket.midis.length : 0;
+    const highShare =
+      bucket.midis.filter((midi) => 440 * 2 ** ((midi - 69) / 12) >= 220).length / bucket.midis.length;
+    const lowShare =
+      bucket.midis.filter((midi) => 440 * 2 ** ((midi - 69) / 12) <= 165).length / bucket.midis.length;
+
+    stats.push({
+      start,
+      end,
+      voicedRatio,
+      medianHz,
+      topShare,
+      secondShare,
+      highShare,
+      lowShare,
+    });
+  }
+
+  // 对唱/合唱里男女声的中位音高会形成两个音区：低音区当男声，高音区当女声
+  const voicedStats = stats.filter((item) => item.medianHz);
+  let maleCenter = 0;
+  let femaleCenter = 0;
+  if (voicedStats.length >= 8) {
+    // 先按 IQR 去掉倍频跳变的离群窗口，再做两簇聚类
+    const raw = voicedStats.map((item) => Math.log2(item.medianHz)).sort((a, b) => a - b);
+    const q1 = raw[Math.floor(raw.length * 0.25)];
+    const q3 = raw[Math.floor(raw.length * 0.75)];
+    const iqr = q3 - q1;
+    const values = raw.filter((value) => value >= q1 - iqr && value <= q3 + iqr);
+    if (values.length >= 8) {
+      let low = values[0];
+      let high = values[values.length - 1];
+      for (let i = 0; i < 8 && high - low > 0; i += 1) {
+        const lowSet = values.filter((value) => Math.abs(value - low) <= Math.abs(value - high));
+        const highSet = values.filter((value) => Math.abs(value - low) > Math.abs(value - high));
+        if (!lowSet.length || !highSet.length) break;
+        low = lowSet.reduce((a, b) => a + b, 0) / lowSet.length;
+        high = highSet.reduce((a, b) => a + b, 0) / highSet.length;
+      }
+      maleCenter = 2 ** low;
+      femaleCenter = 2 ** high;
+    }
+  }
+  const registerGap = maleCenter > 0 ? 12 * Math.log2(femaleCenter / maleCenter) : 0;
+  const splitRegisters = registerGap >= 3 && maleCenter <= 245;
+  const boundary = splitRegisters ? Math.sqrt(maleCenter * femaleCenter) : 0;
+  if (process.env.DEBUG_VOCAL_TIMELINE) {
+    console.error(
+      `[vocal] male=${maleCenter.toFixed(1)} female=${femaleCenter.toFixed(1)} gap=${registerGap.toFixed(2)} split=${splitRegisters}`,
+    );
+  }
+
+  const windows = stats.map((item) => {
+    if (item.type === '无人声') return item;
+    if (item.secondShare >= 0.2 && item.topShare >= 0.2) {
+      return {
+        start: item.start,
+        end: item.end,
+        type: '合唱',
+        confidence: round(Math.min(0.9, (item.topShare + item.secondShare) / 2 + 0.2), 2),
+        medianHz: round(item.medianHz, 1),
+      };
+    }
+    let type;
+    if (splitRegisters) {
+      type = item.medianHz < boundary ? '男声' : '女声';
+    } else if (item.highShare >= 0.6 && item.lowShare <= 0.15) {
+      type = '女声';
+    } else if (item.lowShare >= 0.4 && item.highShare <= 0.15) {
+      type = '男声';
+    } else {
+      type = '中性/未定';
+    }
+    return {
+      start: item.start,
+      end: item.end,
+      type,
+      confidence: round(Math.min(1, item.voicedRatio), 2),
+      medianHz: round(item.medianHz, 1),
+    };
+  });
+
+  const merged = [];
+  for (const window of windows) {
+    const last = merged[merged.length - 1];
+    if (last && last.type === window.type) {
+      last.end = window.end;
+      last.confidence = round((last.confidence + window.confidence) / 2, 2);
+      delete last.medianHz;
+    } else {
+      merged.push({ ...window });
+    }
+  }
+  return merged;
+}
+
+/**
  * 从人声轨的通用分析结果里提取演唱指标。
  */
 function buildVocalProfile(analysis) {
@@ -424,6 +571,7 @@ function buildVocalProfile(analysis) {
     vibrato: estimateVibrato(pitch.timeline || []),
     breathiness: round(breathiness, 2),
     breathLabel,
+    timeline: buildVocalTimeline(pitch.timeline || [], analysis.duration),
     dynamicRangeDb: round(analysis.loudness ? analysis.loudness.dynamicRangeDb : null, 1),
     emotion: analysis.emotion ? analysis.emotion.primary : null,
   };
@@ -777,7 +925,12 @@ export async function analyzeBuffer({
         // 人声轨能量长期占主导、其他轨很弱时，通常是清唱：乐器结论不可信
         const cappellaSegments = segments.filter((segment) => {
           const share = segment.stems || {};
-          return (share.vocals ?? 0) >= 0.55 && (share.other ?? 1) <= 0.2;
+          return (
+            (share.vocals ?? 0) >= 0.55 &&
+            (share.other ?? 1) <= 0.2 &&
+            (share.guitar ?? 0) <= 0.2 &&
+            (share.piano ?? 0) <= 0.2
+          );
         });
         if (segments.length && cappellaSegments.length / segments.length >= 0.6) {
           const vocalShare =
@@ -883,6 +1036,12 @@ function buildText(result) {
       lines.push(
         `人声：${v.gender} · 平均 ${v.medianNote}（${v.medianHz} Hz）${range}${vibrato} · 气声${v.breathLabel}`,
       );
+      if (Array.isArray(v.timeline)) {
+        const items = v.timeline
+          .filter((window) => window.type !== '无人声')
+          .map((window) => `${fmtDuration(window.start)}–${fmtDuration(window.end)} ${window.type}`);
+        if (items.length) lines.push(`人声时间线：${items.join('；')}`);
+      }
     } else if (v.error) {
       lines.push(`人声：分离失败（${v.error}）`);
     }

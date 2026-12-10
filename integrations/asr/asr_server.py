@@ -49,6 +49,7 @@ WHISPER_PROMPT = os.environ.get("WHISPER_PROMPT") or "Transcribe the lyrics of t
 # 静音或弱唱段 Whisper 常输出的固定套话，命中就丢弃
 WHISPER_BOILERPLATE = (
     "transcription by castingwords",
+    "transcribe the lyrics",
     "amara.org",
     "字幕由",
     "感谢观看",
@@ -82,6 +83,8 @@ INSTRUMENT_STEMS_ENABLED = os.environ.get("INSTRUMENT_STEMS", "1").strip().lower
     "no",
     "off",
 )
+# 乐器分轨默认用 6 轨模型，额外拆出 guitar / piano，减少吉他误判成钢琴
+INSTRUMENT_STEM_MODEL = os.environ.get("INSTRUMENT_STEM_MODEL") or "htdemucs_6s"
 
 VOSK_MODEL = None
 WHISPER_MODEL_INSTANCE = None
@@ -356,8 +359,9 @@ def separate_vocals(input_wav: str, work_dir: str):
     return None
 
 
-def separate_stems(input_wav: str, work_dir: str):
-    """Demucs 四轨分离，返回 {'drums'|'bass'|'other'|'vocals': 路径}。"""
+def separate_stems(input_wav: str, work_dir: str, model_name: str = None):
+    """Demucs 分轨，返回 {'drums'|'bass'|'other'|'vocals'|'guitar'|'piano': 路径}。"""
+    model_name = model_name or INSTRUMENT_STEM_MODEL
     out_dir = os.path.join(work_dir, "demucs-stems")
     os.makedirs(out_dir, exist_ok=True)
     device = resolve_whisper_device()
@@ -366,7 +370,7 @@ def separate_stems(input_wav: str, work_dir: str):
         "-m",
         "demucs.separate",
         "-n",
-        DEMUCS_MODEL,
+        model_name,
         "-o",
         out_dir,
         "--device",
@@ -381,16 +385,16 @@ def separate_stems(input_wav: str, work_dir: str):
         raise RuntimeError(message or f"demucs 退出码 {proc.returncode}")
 
     track = os.path.splitext(os.path.basename(input_wav))[0]
-    base = os.path.join(out_dir, DEMUCS_MODEL, track)
+    base = os.path.join(out_dir, model_name, track)
     stems = {
         name: os.path.join(base, f"{name}.wav")
-        for name in ("drums", "bass", "other", "vocals")
+        for name in ("drums", "bass", "other", "vocals", "guitar", "piano")
         if os.path.isfile(os.path.join(base, f"{name}.wav"))
     }
     if stems:
         return stems
     for root, _dirs, files in os.walk(out_dir):
-        for name in ("drums", "bass", "other"):
+        for name in ("drums", "bass", "other", "guitar", "piano"):
             if f"{name}.wav" in files:
                 stems[name] = os.path.join(root, f"{name}.wav")
     return stems
@@ -708,8 +712,30 @@ def classify_stems_window(stems, sample_rate, start, end):
     drums_share = shares.get("drums", 0.0)
     bass_share = shares.get("bass", 0.0)
 
+    # 6 轨模型会单独拆出 guitar / piano：用分轨结果纠正“吉他听成钢琴”
+    guitar_result = None
+    piano_result = None
+    if "guitar" in parts and shares.get("guitar", 0.0) >= 0.03:
+        guitar_result = classify_instrument_chunk(parts["guitar"])
+    if "piano" in parts and shares.get("piano", 0.0) >= 0.03:
+        piano_result = classify_instrument_chunk(parts["piano"])
+    guitar_ok = bool(
+        guitar_result
+        and guitar_result["primary"] == "弹拨乐"
+        and guitar_result["strength"] >= INSTRUMENT_MIN_STRENGTH
+    )
+    piano_ok = bool(
+        piano_result
+        and piano_result["primary"] == "钢琴"
+        and piano_result["strength"] >= INSTRUMENT_MIN_STRENGTH
+    )
+
     result = None
-    if other_result and other_result["primary"] != "不确定":
+    if guitar_ok and (not piano_ok or guitar_result["strength"] >= piano_result["strength"]):
+        result = guitar_result
+    elif piano_ok:
+        result = piano_result
+    elif other_result and other_result["primary"] != "不确定":
         result = other_result
     elif drums_share >= 0.3 and "drums" in parts:
         drums_result = classify_instrument_chunk(parts["drums"])
@@ -760,11 +786,17 @@ def analyze_instruments(path, work_dir):
 
     stems = {}
     if DEMUCS_ENABLED and INSTRUMENT_STEMS_ENABLED:
+        demucs_input = os.path.join(work_dir, "instruments44k.wav")
         try:
             # Demucs 按 44.1kHz 立体声训练
-            demucs_input = os.path.join(work_dir, "instruments44k.wav")
             run_ffmpeg_to_wav(path, demucs_input, 44100, 2)
-            stem_paths = separate_stems(demucs_input, work_dir)
+            try:
+                stem_paths = separate_stems(demucs_input, work_dir, INSTRUMENT_STEM_MODEL)
+            except Exception as exc:
+                if INSTRUMENT_STEM_MODEL == DEMUCS_MODEL:
+                    raise
+                print(f"[asr] {INSTRUMENT_STEM_MODEL} 不可用，回退 {DEMUCS_MODEL}：{exc}", file=sys.stderr)
+                stem_paths = separate_stems(demucs_input, work_dir, DEMUCS_MODEL)
             for name, stem_path in stem_paths.items():
                 stem_16k = os.path.join(work_dir, f"stem-{name}-16k.wav")
                 run_ffmpeg_to_wav(stem_path, stem_16k, 16000, 1)
@@ -869,6 +901,7 @@ def instrument_health():
         "windowSec": INSTRUMENT_WINDOW_SEC,
         "minStrength": INSTRUMENT_MIN_STRENGTH,
         "stems": DEMUCS_ENABLED and INSTRUMENT_STEMS_ENABLED,
+        "stemModel": INSTRUMENT_STEM_MODEL if INSTRUMENT_STEMS_ENABLED else None,
         "error": INSTRUMENT_LOAD_ERROR,
     }
 

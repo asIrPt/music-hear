@@ -76,6 +76,7 @@ if (args.help) {
 --restart           启动前先停止已有实例
 --skip-model        跳过模型下载
 --whisper-model     默认 large-v3-turbo
+--stem-model        乐器分轨模型，默认 htdemucs_6s（额外拆吉他/钢琴）
 --device            auto / cuda / cpu，默认 auto
 --language          auto（默认，自动检测）/ zh / en / ja...
 --no-demucs         关闭人声分离（更快，但唱歌识别更差）
@@ -188,16 +189,20 @@ async function main() {
     }
     // Demucs 权重默认在首次分离时才下载，这里提前拉好，避免第一次分析卡住或离线失败
     if (!args['skip-model'] && demucsEnabled) {
-      const demucsCode =
-        'from demucs.pretrained import get_model\n' +
-        `get_model(${JSON.stringify(demucsModel)})\n` +
-        'print("demucs model ready")';
-      try {
-        run(PYTHON, ['-c', demucsCode], HERE);
-        demucsModelReady = true;
-      } catch (err) {
-        console.error(`[asr] Demucs 模型下载失败，首次分离时会自动重试：${err.message}`);
+      const stemModel = args['stem-model'] || process.env.INSTRUMENT_STEM_MODEL || 'htdemucs_6s';
+      const modelsToFetch = [...new Set([demucsModel, stemModel])];
+      for (const modelName of modelsToFetch) {
+        const demucsCode =
+          'from demucs.pretrained import get_model\n' +
+          `get_model(${JSON.stringify(modelName)})\n` +
+          `print("demucs model ready: ${modelName}")`;
+        try {
+          run(PYTHON, ['-c', demucsCode], HERE);
+        } catch (err) {
+          console.error(`[asr] Demucs 模型 ${modelName} 下载失败，首次分离时会自动重试：${err.message}`);
+        }
       }
+      demucsModelReady = true;
     }
   } else {
     run(PYTHON, ['-m', 'pip', 'install', '-q', '-r', path.join(HERE, 'requirements.txt')], HERE);

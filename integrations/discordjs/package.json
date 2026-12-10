@@ -1,6 +1,6 @@
 {
   "name": "music-hear-discord",
-  "version": "0.3.7",
+  "version": "0.3.9",
   "private": true,
   "type": "module",
   "description": "Discord.js 音乐分析适配器",

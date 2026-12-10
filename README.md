@@ -2,7 +2,7 @@
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.3.7**
+> 当前版本：**0.3.9**
 
 `music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
@@ -11,8 +11,8 @@
 - **音高**：逐帧基频、音名、八度、音分偏差、音域、主导音
 - **调性**：12 音级色谱 + Krumhansl-Schmuckler 轮廓，输出大小调、置信度与候选
 - **音色**：频谱质心、滚降、平坦度、带宽、频谱通量、过零率、谐波能量比、奇偶谐波比
-- **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡
-- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析推测性别、音域、平均音高、颤音、气声比例与演唱情感；识别到清唱（人声轨能量长期占主导）时自动跳过乐器结论，并直接用原音频分析，避免分离损伤气息与颤音。纯音乐会被判定为“未检测到明显人声”
+- **乐器推测**：结合频谱分布、谐波结构、起音瞬态与持续音特征，推测钢琴、吉他、弦乐、贝斯、管乐、合成器、鼓/打击乐等主要乐器及候选；ASR 服务可用时改用 AudioSet AST 模型按 10 秒逐段识别，输出“0:10–0:20 笛子/长笛”这样的乐器时间线，避免整曲平均把中段乐器冲淡。分轨默认用 `htdemucs_6s` 额外拆出吉他/钢琴两轨，减少“吉他听成钢琴”
+- **人声分析**：`vocal: true` 时用 Demucs 分离人声轨，单独分析推测性别、音域、平均音高、颤音、气声比例与演唱情感，并按时间窗输出“男声/女声/合唱”人声时间线；对唱/合唱会自动识别两个音区，低音区判男声、高音区判女声，同一窗口出现两个相距 7–16 半音的音高簇则判合唱。识别到清唱（人声轨能量长期占主导）时自动跳过乐器结论，并直接用原音频分析，避免分离损伤气息与颤音。纯音乐会被判定为“未检测到明显人声”
 - **频谱走势**：按时间窗计算频谱质心与高频能量曲线，输出趋势、波动、峰值位置和归一化签名；签名按各自均值归一化，适合区分平均值相同但走势不同的变奏
 - **旋律走向**：音高轮廓、级进/跳进比例、音程分布、音符密度
 - **和声走向**：和弦识别、罗马数字进行（如 `I → V → vi → IV`）、调内/变化音比例
@@ -34,7 +34,7 @@ music-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.3.7）
+├─ VERSION                  # 仓库版本（0.3.9）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
@@ -123,7 +123,7 @@ node integrations/asr/setup.mjs --start
 node integrations/asr/setup.mjs --backend whisper --start --restart
 ```
 
-安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）；Demucs 权重（`htdemucs`，约 80MB）也会在这一步预下载到 `~/.cache/torch/hub/checkpoints`，不再等到第一次分离时才拉。显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。
+安装器会创建 Python venv、安装依赖并下载模型，然后在 `http://127.0.0.1:8790` 启动 ASR 服务。Whisper 后端首次会安装 CUDA 版 PyTorch（约 2.7GB），并下载 `large-v3-turbo`（约 1.6GB）；Demucs 权重（`htdemucs` 约 80MB、`htdemucs_6s` 约 52MB）也会在这一步预下载到 `~/.cache/torch/hub/checkpoints`，不再等到第一次分离时才拉。显存不足或 CUDA 不可用时自动回退 CPU。乐器时间线会额外下载 AudioSet AST 模型（约 350MB）。
 
 - `GET /health`：检查后端、模型、设备、乐器模型加载状态
 - `POST /transcribe`：音频 Base64 → 带时间戳的识别段落
@@ -143,10 +143,12 @@ node integrations/asr/setup.mjs --backend whisper --start --restart
 | `DEMUCS` | `0` 关闭人声分离，默认开启 |
 | `INSTRUMENTS` | `0` 关闭乐器时间线，默认开启 |
 | `INSTRUMENT_STEMS` | `0` 关闭分轨，退回整曲分类；默认开启（先 Demucs 分轨再逐轨分类） |
+| `INSTRUMENT_STEM_MODEL` | 乐器分轨模型，默认 `htdemucs_6s`（额外拆吉他/钢琴）；可改 `htdemucs` |
 | `INSTRUMENT_MODEL` | 默认 `MIT/ast-finetuned-audioset-10-10-0.4593` |
 | `INSTRUMENT_WINDOW_SEC` | 乐器分段时长，默认 `10` 秒 |
 | `INSTRUMENT_MIN_STRENGTH` | 低于该乐器概率强度的段标为“不确定”，默认 `0.03` |
 | `VOCAL_URL` | 人声分离地址，默认 `http://127.0.0.1:8790/vocal` |
+| `VOCAL_WINDOW_SEC` | 人声时间线分段时长，默认 `10` 秒 |
 | `HF_ENDPOINT` | 默认 `https://hf-mirror.com` |
 | `LYRICS_LOOKUP` | `0` 关闭在线歌词库，默认开启 |
 | `LYRICS_LOOKUP_TIMEOUT_MS` | 歌词库请求超时，默认 `6000` |
@@ -308,7 +310,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.3.7","ffmpeg":true}
+{"ok":true,"version":"0.3.9","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -349,7 +351,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.3.7","ffmpeg":true}
+{"ok":true,"version":"0.3.9","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -667,17 +669,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.3.7**，见根目录 `VERSION`。
+当前仓库版本 **0.3.9**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.3.7
-- `integrations/server/package.json`：0.3.7
-- `integrations/asr`：0.3.7
-- Koishi / Discord / Telegram / WeChat 适配器：0.3.7
-- Mirai 插件描述：0.3.7
-- `integrations/deepseek-harness`：0.3.7
-- `integrations/workbuddy`：0.3.7
-- `trae-plugin`：0.3.7
-- `manifest.json` / `AGENTS.md`：0.3.7
+- `package.json`（分析内核）：0.3.9
+- `integrations/server/package.json`：0.3.9
+- `integrations/asr`：0.3.9
+- Koishi / Discord / Telegram / WeChat 适配器：0.3.9
+- Mirai 插件描述：0.3.9
+- `integrations/deepseek-harness`：0.3.9
+- `integrations/workbuddy`：0.3.9
+- `trae-plugin`：0.3.9
+- `manifest.json` / `AGENTS.md`：0.3.9
 
 ## 已知限制
 
