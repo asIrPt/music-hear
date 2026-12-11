@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: music-hear-analyzer
+    container_name: ai-hear-analyzer
     ports:
       - "8787:8787"
     environment:

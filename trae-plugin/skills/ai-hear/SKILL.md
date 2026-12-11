@@ -1,18 +1,18 @@
 ---
-name: "music-hear"
+name: "ai-hear"
 description: "Analyze local music/audio files for key, melody, harmony, timbre, rhythm, dynamics, emotion and LRC lyric alignment. Use when the user asks to analyze, understand or describe a song or audio file."
 ---
 
-# Music Hear
+# AI Hear
 
 Use this skill when the user wants the AI to “listen to” or analyze a local audio file.
 
 ## Tools
 
-The plugin exposes an MCP server named `music-hear`. Tool names may be prefixed by Trae, for example:
+The plugin exposes an MCP server named `ai-hear`. Tool names may be prefixed by Trae, for example:
 
-- `music-hear_analyze_music`
-- `music-hear_music_analyzer_health`
+- `ai-hear_analyze_music`
+- `ai-hear_music_analyzer_health`
 
 If the exact names differ, list the available tools first.
 

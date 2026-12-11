@@ -28,7 +28,7 @@ const AUTO_VOICE = (process.env.WECHAT_AUTO_VOICE || 'true').toLowerCase() !== '
 const MEDIA_EXT = /\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|amr|silk|slk|mp4|m4v|mov|mkv|webm|avi|flv|ts|3gp)$/i;
 
 const bot = WechatyBuilder.build({
-  name: 'music-hear',
+  name: 'ai-hear',
   puppet: process.env.WECHATY_PUPPET || undefined,
 });
 

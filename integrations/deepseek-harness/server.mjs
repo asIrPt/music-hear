@@ -1,5 +1,5 @@
 /**
- * DeepSeek Harness (dsh) MCP server for music-hear.
+ * DeepSeek Harness (dsh) MCP server for ai-hear.
  *
  * 通过 DeepSeek Harness 0.2.2-rc.5 内置的 @deepseek-ai/dsh-mcp-manager 以 stdio 方式接入。
  * 工具：
@@ -21,8 +21,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const DEFAULT_ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
-const MAX_FILE_BYTES = Number(process.env.MUSIC_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
-const VERSION = '0.3.9';
+const MAX_FILE_BYTES = Number(process.env.AI_HEAR_FILE_LIMIT_MB || 40) * 1024 * 1024;
+const VERSION = '0.4.0';
 
 function healthUrl(endpoint) {
   const value = (endpoint || DEFAULT_ENDPOINT).replace(/\/$/, '');
@@ -148,7 +148,7 @@ async function startServer(port) {
     throw new Error('分析服务依赖未安装：请先运行 cd integrations/server && npm install');
   }
 
-  const logDir = path.join(REPO_ROOT, '.music-hear');
+  const logDir = path.join(REPO_ROOT, '.ai-hear');
   await fs.mkdir(logDir, { recursive: true });
   const logPath = path.join(logDir, 'server.log');
   const logFd = await fs.open(logPath, 'a');
@@ -171,13 +171,13 @@ async function startServer(port) {
   throw new Error(`分析服务启动超时，查看日志：${logPath}`);
 }
 
-const server = new McpServer({ name: 'music-hear', version: VERSION });
+const server = new McpServer({ name: 'ai-hear', version: VERSION });
 
 server.registerTool(
   'music_analyzer_health',
   {
     title: '音乐分析服务状态',
-    description: '检查本机 music-hear 分析服务是否可用，返回版本与 ffmpeg 状态。',
+    description: '检查本机 ai-hear 分析服务是否可用，返回版本与 ffmpeg 状态。',
     inputSchema: {
       endpoint: z.string().optional().describe('分析服务地址，默认读取 MUSIC_ANALYZER_URL'),
     },
@@ -195,7 +195,7 @@ server.registerTool(
   {
     title: '启动音乐分析服务',
     description:
-      '在本机后台启动 music-hear 分析服务（需要已安装 integrations/server 的依赖）。返回启动后的健康状态。',
+      '在本机后台启动 ai-hear 分析服务（需要已安装 integrations/server 的依赖）。返回启动后的健康状态。',
     inputSchema: {
       port: z.number().int().min(1).max(65535).optional().describe('端口，默认 8787'),
     },
@@ -250,4 +250,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`music-hear MCP server ready (v${VERSION})`);
+console.error(`ai-hear MCP server ready (v${VERSION})`);

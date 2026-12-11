@@ -19,7 +19,7 @@ build/
 
 # 日志与系统文件
 *.log
-.music-hear/
+.ai-hear/
 .DS_Store
 Thumbs.db
 
@@ -28,3 +28,8 @@ Thumbs.db
 .vscode/
 .trae/
 .screenshots/
+
+# 本地 MCP 配置（含本机绝对路径）
+.mcp.json
+.cursor/
+*.bak-*

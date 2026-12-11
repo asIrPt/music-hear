@@ -5,7 +5,7 @@
  * 环境变量：
  *   DISCORD_TOKEN        必填
  *   MUSIC_ANALYZER_URL   默认 http://127.0.0.1:8787/analyze
- *   MUSIC_HEAR_PREFIX    默认 "!听歌"
+ *   AI_HEAR_PREFIX    默认 "!听歌"
  *
  * 注意：需要在 Discord Developer Portal 开启 Message Content Intent。
  */
@@ -13,7 +13,7 @@ import { Client, GatewayIntentBits, Events } from 'discord.js';
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const ENDPOINT = process.env.MUSIC_ANALYZER_URL || 'http://127.0.0.1:8787/analyze';
-const PREFIX = process.env.MUSIC_HEAR_PREFIX || '!听歌';
+const PREFIX = process.env.AI_HEAR_PREFIX || '!听歌';
 const MEDIA_EXT = /\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|amr|silk|mp4|m4v|mov|mkv|webm|avi|flv|ts|3gp)$/i;
 
 if (!TOKEN) {
@@ -64,7 +64,7 @@ const client = new Client({
 });
 
 client.once(Events.ClientReady, (c) => {
-  console.log(`music-hear bot logged in as ${c.user.tag}`);
+  console.log(`ai-hear bot logged in as ${c.user.tag}`);
 });
 
 client.on(Events.MessageCreate, async (message) => {

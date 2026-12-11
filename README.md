@@ -1,10 +1,10 @@
-# music-hear
+# ai-hear
 
 > 让 AI 听懂音乐：把音频转成调性、旋律、和声、音色、乐器、频谱走势、节奏、情感与歌词对齐的结构化结果。
 >
-> 当前版本：**0.3.9**
+> 当前版本：**0.4.0**
 
-`music-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
+`ai-hear` 由一个纯 JavaScript 分析内核、一个通用 HTTP 分析服务，以及 10 个 bot 适配器组成。浏览器里可以直接试听分析，bot 里可以统一调用 HTTP 服务。
 
 ## 能力
 
@@ -24,7 +24,7 @@
 ## 仓库结构
 
 ```text
-music-hear/
+ai-hear/
 ├─ music-analyzer.js        # 纯 JS 分析内核（浏览器 / Node 均可）
 ├─ index.html               # 浏览器测试台
 ├─ package.json             # 分析内核包定义
@@ -34,12 +34,13 @@ music-hear/
 ├─ trae-plugin/             # Trae IDE 自包含 MCP 插件
 ├─ Dockerfile               # 分析服务镜像
 ├─ docker-compose.yml       # 一键启动分析服务
-├─ VERSION                  # 仓库版本（0.3.9）
+├─ VERSION                  # 仓库版本（0.4.0）
 └─ integrations/
    ├─ server/               # 通用 HTTP 分析服务 + CLI
    ├─ asr/                  # 本地 Vosk ASR 服务（歌词识别）
    ├─ deepseek-harness/     # DeepSeek Harness MCP 插件
    ├─ workbuddy/            # WorkBuddy MCP 安装器
+   ├─ cli-agents/           # Codex / Claude Code / Grok Build MCP 安装器
    ├─ koishi/               # Koishi 插件
    ├─ yunzai/               # Yunzai / Miao-Yunzai 插件
    ├─ nonebot2/             # NoneBot2 插件
@@ -95,12 +96,12 @@ node scripts/install.mjs --bot nonebot2 --bot-dir C:\mybot\plugins
 1. 按 `manifest.json` 复制适配器到目标目录
 2. 安装 npm / pip / go / gradle 依赖
 3. 检查分析服务；本机未启动时自动安装服务依赖并后台启动
-4. 写入 `.env.music-hear`（`MUSIC_ANALYZER_URL`）
+4. 写入 `.env.ai-hear`（`MUSIC_ANALYZER_URL`）
 5. 输出 JSON，方便 AI 或脚本解析
 
 对 AI 可以只说：
 
-> 把 `asIrPt/music-hear` 安装到我的 NoneBot，插件目录是 `C:\mybot\plugins`。
+> 把 `asIrPt/ai-hear` 安装到我的 NoneBot，插件目录是 `C:\mybot\plugins`。
 
 AI 读取 [AGENTS.md](AGENTS.md) 和 [manifest.json](manifest.json) 后即可按步骤执行。仓库目前是私有，外部 AI 需要只读权限；平台 token 仍需你提供，不会被写入仓库。
 
@@ -176,13 +177,13 @@ npm install
 node setup.mjs
 ```
 
-`setup.mjs` 会打印 `music-hear` 的 MCP 管理器配置（`transport / command / args / env / enabled`），也可以通过 `--out mcp-music-hear.json` 导出 JSON。
+`setup.mjs` 会打印 `ai-hear` 的 MCP 管理器配置（`transport / command / args / env / enabled`），也可以通过 `--out mcp-ai-hear.json` 导出 JSON。
 
 在 dsh 中打开 **Settings → MCP 管理**，添加服务器：
 
 | 字段 | 值 |
 |---|---|
-| 名称 | `music-hear` |
+| 名称 | `ai-hear` |
 | transport | `stdio` |
 | command | `node` |
 | args | `<仓库绝对路径>/integrations/deepseek-harness/server.mjs` |
@@ -190,9 +191,9 @@ node setup.mjs
 
 工具名形如：
 
-- `mcp__music-hear__analyze_music`
-- `mcp__music-hear__music_analyzer_health`
-- `mcp__music-hear__music_analyzer_start`
+- `mcp__ai-hear__analyze_music`
+- `mcp__ai-hear__music_analyzer_health`
+- `mcp__ai-hear__music_analyzer_start`
 
 `analyze_music` 支持 `file_path`、可选 `lrc_path`、`asr`（默认 true）、`asr_url`、`title`、`artist`、`detail`、`vocal`（默认 false）、`vocal_source`（`auto` / `mix` / `original`）。没有 LRC 时先查在线歌词库，再自动调用 ASR 生成歌词并对齐。`detail` 默认 `compact`：只返回摘要、全局特征和歌词时间轴；传 `full` 才返回完整字段。纯音乐没有歌词时会返回按时间窗汇总的特征。传 `vocal: true` 会额外分离人声并输出音域、颤音、气声等演唱指标；清唱会自动改用原音频并跳过乐器结论。
 
@@ -204,7 +205,7 @@ node setup.mjs
 
 - `.trae-plugin/plugin.json`：插件清单
 - `.mcp.json`：MCP server 定义
-- `skills/music-hear/SKILL.md`：给 Trae 的使用说明
+- `skills/ai-hear/SKILL.md`：给 Trae 的使用说明
 - `server/`：内置分析内核、WAV/SILK 解码，无需启动 HTTP 服务
 - `server/vendor/silk-wasm/`：内置 SILK 解码器
 
@@ -223,14 +224,14 @@ node trae-plugin/setup.mjs
 
 ASR 服务启动后，插件会在没有 LRC 时自动识别歌词并逐句对齐；未启动时仍会返回音乐分析，只是没有歌词。
 
-Trae 可能会给工具名加 server 前缀，例如 `music-hear_analyze_music`。
+Trae 可能会给工具名加 server 前缀，例如 `ai-hear_analyze_music`。
 
 如果只想手动配置，在 Trae 的 MCP 设置里添加：
 
 ```json
 {
   "mcpServers": {
-    "music-hear": {
+    "ai-hear": {
       "command": "node",
       "args": ["<仓库绝对路径>/trae-plugin/server/main.mjs"]
     }
@@ -257,7 +258,7 @@ node integrations/workbuddy/setup.mjs
 ```json
 {
   "mcpServers": {
-    "music-hear": {
+    "ai-hear": {
       "command": "node",
       "args": ["<仓库绝对路径>/integrations/deepseek-harness/server.mjs"],
       "env": {
@@ -276,6 +277,36 @@ node integrations/workbuddy/setup.mjs
 - `music_analyzer_start`：本机后台启动分析服务
 
 使用前不需要手动启动分析服务：安装器会同时装好 MCP 与 `integrations/server` 的依赖，`analyze_music` 发现 8787 没启动时会在本机自动拉起（只对 `127.0.0.1` / `localhost` 生效，远程地址不会）。要拿到 AST 乐器时间线和人声分析，仍需本地 ASR 服务（8790）。
+
+### Codex / Claude Code / Grok Build
+
+这三个命令行智能体都支持 stdio MCP，用同一个安装器分别写入各自的配置：
+
+```powershell
+node integrations/cli-agents/setup.mjs --target codex    # ~/.codex/config.toml
+node integrations/cli-agents/setup.mjs --target claude   # <仓库>/.mcp.json
+node integrations/cli-agents/setup.mjs --target grok     # <仓库>/.cursor/mcp.json
+node integrations/cli-agents/setup.mjs --target all      # 一次写三份
+```
+
+| 工具 | 配置文件 | 写法 |
+|---|---|---|
+| Codex CLI | `~/.codex/config.toml`（或 `CODEX_HOME`） | `[mcp_servers.ai-hear]` 追加/替换 |
+| Claude Code | `<仓库>/.mcp.json` | `mcpServers.ai-hear` |
+| Grok Build | `<仓库>/.cursor/mcp.json` | 读取 Cursor 格式的 `mcpServers` |
+
+Codex 写入的内容：
+
+```toml
+[mcp_servers.ai-hear]
+command = "node"
+args = ["<仓库绝对路径>/integrations/deepseek-harness/server.mjs"]
+env = { MUSIC_ANALYZER_URL = "http://127.0.0.1:8787/analyze", ASR_URL = "http://127.0.0.1:8790/transcribe" }
+```
+
+`--print` 只打印配置；`--out <path>` 写到指定文件。已有其他 MCP server 会保留，原文件自动备份。`.mcp.json` 和 `.cursor/` 已加入 `.gitignore`，避免把本机绝对路径提交到仓库。
+
+工具名同样是 `analyze_music`、`music_analyzer_health`、`music_analyzer_start`；三个 CLI 的分析服务依赖和自动拉起行为与 WorkBuddy 一致。
 
 > WAV 和 SILK 不需要 ffmpeg；MP3/OGG/FLAC 等需要本机安装 ffmpeg。分析完全本地完成。
 
@@ -310,7 +341,7 @@ curl.exe http://127.0.0.1:8787/health
 预期：
 
 ```json
-{"ok":true,"version":"0.3.9","ffmpeg":true}
+{"ok":true,"version":"0.4.0","ffmpeg":true}
 ```
 
 `ffmpeg:false` 只影响 MP3/OGG 等格式，WAV 和 SILK 仍可正常分析。
@@ -351,7 +382,7 @@ node analyze.mjs song.mp3 --lrc song.lrc
 ### `GET /health`
 
 ```json
-{"ok":true,"version":"0.3.9","ffmpeg":true}
+{"ok":true,"version":"0.4.0","ffmpeg":true}
 ```
 
 ### `POST /analyze`
@@ -503,10 +534,10 @@ npm install
 
 目录：`integrations/yunzai`
 
-把 `music-hear.js` 放到：
+把 `ai-hear.js` 放到：
 
 ```text
-Yunzai/plugins/music-hear/music-hear.js
+Yunzai/plugins/ai-hear/ai-hear.js
 ```
 
 重启 Yunzai 后使用：
@@ -516,7 +547,7 @@ Yunzai/plugins/music-hear/music-hear.js
 #听歌 <音频/视频直链>
 ```
 
-该版本按 ESM 编写，路径 `../../lib/plugins/plugin.js` 假设插件位于 `plugins/music-hear/` 子目录。不同 Yunzai 分支的附件字段可能不同，URL 方式最稳定。
+该版本按 ESM 编写，路径 `../../lib/plugins/plugin.js` 假设插件位于 `plugins/ai-hear/` 子目录。不同 Yunzai 分支的附件字段可能不同，URL 方式最稳定。
 
 ### NoneBot2
 
@@ -527,7 +558,7 @@ cd integrations/nonebot2
 pip install -r requirements.txt
 ```
 
-把 `music_hear.py` 放入 NoneBot 插件目录后重启。使用：
+把 `ai_hear.py` 放入 NoneBot 插件目录后重启。使用：
 
 ```text
 发送/回复一条语音后发送「听歌」
@@ -669,17 +700,17 @@ $env:SILK_SAMPLE_RATE = "16000"
 
 ## 版本
 
-当前仓库版本 **0.3.9**，见根目录 `VERSION`。
+当前仓库版本 **0.4.0**，见根目录 `VERSION`。
 
-- `package.json`（分析内核）：0.3.9
-- `integrations/server/package.json`：0.3.9
-- `integrations/asr`：0.3.9
-- Koishi / Discord / Telegram / WeChat 适配器：0.3.9
-- Mirai 插件描述：0.3.9
-- `integrations/deepseek-harness`：0.3.9
-- `integrations/workbuddy`：0.3.9
-- `trae-plugin`：0.3.9
-- `manifest.json` / `AGENTS.md`：0.3.9
+- `package.json`（分析内核）：0.4.0
+- `integrations/server/package.json`：0.4.0
+- `integrations/asr`：0.4.0
+- Koishi / Discord / Telegram / WeChat 适配器：0.4.0
+- Mirai 插件描述：0.4.0
+- `integrations/deepseek-harness`：0.4.0
+- `integrations/workbuddy`：0.4.0
+- `trae-plugin`：0.4.0
+- `manifest.json` / `AGENTS.md`：0.4.0
 
 ## 已知限制
 

@@ -1,1 +1,1 @@
-rootProject.name = "mirai-music-hear"
+rootProject.name = "mirai-ai-hear"

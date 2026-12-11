@@ -7,7 +7,7 @@
  *
  * 用法：
  *   node setup.mjs
- *   node setup.mjs --out mcp-music-hear.json
+ *   node setup.mjs --out mcp-ai-hear.json
  *   node setup.mjs --endpoint http://127.0.0.1:8787/analyze
  */
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(HERE, 'server.mjs').replace(/\\/g, '/');
-const VERSION = '0.3.9';
+const VERSION = '0.4.0';
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -47,7 +47,7 @@ if (args.help) {
 用法：
   node setup.mjs [--out <json>] [--endpoint <url>] [--asr-url <url>]
 
-默认只打印配置；--out 会把 servers.music-hear 条目写入 JSON 文件，便于导入。
+默认只打印配置；--out 会把 servers.ai-hear 条目写入 JSON 文件，便于导入。
 不要修改 cordis.patch.yml。
 `);
   process.exit(0);
@@ -69,7 +69,7 @@ const entry = {
 
 const yaml = `mcp:
   servers:
-    music-hear:
+    ai-hear:
       transport: stdio
       command: node
       args:
@@ -80,7 +80,7 @@ const yaml = `mcp:
       enabled: true
 `;
 
-const config = { 'music-hear': entry };
+const config = { 'ai-hear': entry };
 
 try {
   const marker = path.join(HERE, 'node_modules', '@modelcontextprotocol', 'sdk');
@@ -131,15 +131,15 @@ try {
     yaml,
     instructions: [
       '在 DeepSeek Harness 中打开 Settings → MCP 管理',
-      '添加服务器，名称填 music-hear，传输方式选 stdio',
+      '添加服务器，名称填 ai-hear，传输方式选 stdio',
       '按上面的 yaml 填写 command/args/env（或导入 --out 生成的 JSON）',
       '不要修改 cordis.patch.yml',
-      '保存后新开对话，工具名形如 mcp__music-hear__analyze_music',
+      '保存后新开对话，工具名形如 mcp__ai-hear__analyze_music',
     ],
     toolNames: [
-      'mcp__music-hear__analyze_music',
-      'mcp__music-hear__music_analyzer_health',
-      'mcp__music-hear__music_analyzer_start',
+      'mcp__ai-hear__analyze_music',
+      'mcp__ai-hear__music_analyzer_health',
+      'mcp__ai-hear__music_analyzer_start',
     ],
   });
 } catch (err) {

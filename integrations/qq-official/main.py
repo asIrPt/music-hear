@@ -16,7 +16,7 @@ import os
 import botpy
 import httpx
 
-__version__ = "0.3.9"
+__version__ = "0.4.0"
 
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 AUDIO_EXT = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".amr", ".silk", ".opus")
@@ -55,7 +55,7 @@ async def _analyze(content: bytes, filename: str) -> str:
     return data["text"]
 
 
-class MusicHearClient(botpy.Client):
+class AiHearClient(botpy.Client):
     async def on_ready(self):
         print(f"robot「{self.robot.name}」ready")
 
@@ -92,7 +92,7 @@ class MusicHearClient(botpy.Client):
 
 def main():
     intents = botpy.Intents(public_guild_messages=True, public_messages=True)
-    client = MusicHearClient(intents=intents)
+    client = AiHearClient(intents=intents)
     client.run(appid=os.getenv("QQ_BOT_APPID"), secret=os.getenv("QQ_BOT_SECRET"))
 
 

@@ -1,4 +1,4 @@
-module music-hear-zerobot
+module ai-hear-zerobot
 
 go 1.21
 

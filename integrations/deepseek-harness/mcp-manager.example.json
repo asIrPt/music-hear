@@ -1,5 +1,5 @@
 {
-  "music-hear": {
+  "ai-hear": {
     "transport": "stdio",
     "command": "node",
     "args": ["<ABSOLUTE_PATH_TO_REPO>/integrations/deepseek-harness/server.mjs"],

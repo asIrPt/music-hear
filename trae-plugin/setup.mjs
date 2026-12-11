@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 为当前仓库写入 Trae 项目级 MCP 配置（.trae/mcp.json），让 Trae 自动加载 music-hear 插件。
+ * 为当前仓库写入 Trae 项目级 MCP 配置（.trae/mcp.json），让 Trae 自动加载 ai-hear 插件。
  *
  * 用法：
  *   node trae-plugin/setup.mjs
@@ -37,7 +37,7 @@ function printJson(value) {
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help) {
-  console.log(`music-hear Trae 插件安装器
+  console.log(`ai-hear Trae 插件安装器
 
 用法：
   node trae-plugin/setup.mjs [--out <mcp.json>] [--print] [--force]
@@ -57,7 +57,7 @@ const serverConfig = {
 };
 const fullConfig = {
   mcpServers: {
-    'music-hear': serverConfig,
+    'ai-hear': serverConfig,
   },
 };
 
@@ -91,7 +91,7 @@ const merged = {
   ...existing,
   mcpServers: {
     ...(existing.mcpServers || {}),
-    'music-hear': serverConfig,
+    'ai-hear': serverConfig,
   },
 };
 
@@ -112,10 +112,10 @@ printJson({
   ok: true,
   out: outPath,
   server: SERVER_PATH,
-  mcpServer: 'music-hear',
+  mcpServer: 'ai-hear',
   nextSteps: [
     '重启 Trae，或在 Trae 中重新加载当前工作区',
-    '新开一个对话，让 Trae 列出 music-hear 工具',
+    '新开一个对话，让 Trae 列出 ai-hear 工具',
     '对 Trae 说：分析 D:/music/song.mp3 的调性和情感',
   ],
   notes: [

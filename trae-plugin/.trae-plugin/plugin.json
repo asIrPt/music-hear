@@ -1,21 +1,21 @@
 {
-  "name": "music-hear",
-  "displayName": "Music Hear",
-  "version": "0.3.9",
+  "name": "ai-hear",
+  "displayName": "AI Hear",
+  "version": "0.4.0",
   "description": "让 Trae 里的 AI 分析本地音乐的调性、旋律、和声、音色、节奏、情感，并支持 ASR 歌词识别与 LRC 对齐。",
   "author": {
     "name": "asIrPt",
     "url": "https://github.com/asIrPt"
   },
-  "homepage": "https://github.com/asIrPt/music-hear",
-  "repository": "https://github.com/asIrPt/music-hear",
+  "homepage": "https://github.com/asIrPt/ai-hear",
+  "repository": "https://github.com/asIrPt/ai-hear",
   "license": "MIT",
   "keywords": ["music", "audio", "analysis", "mcp", "emotion", "lrc"],
   "skills": "./skills/",
   "mcp": "./.mcp.json",
   "i18n": {
     "display_name": {
-      "en": "Music Hear",
+      "en": "AI Hear",
       "zh-cn": "音乐听觉"
     },
     "description": {
@@ -24,13 +24,13 @@
     }
   },
   "interface": {
-    "displayName": "Music Hear",
+    "displayName": "AI Hear",
     "shortDescription": "让 AI 听懂音乐",
     "longDescription": "分析本地音频的调性、旋律走向、和声进行、音色、节奏、力度与情感，并支持 LRC 歌词逐句对齐。",
     "developerName": "asIrPt",
     "category": "Media",
     "capabilities": ["Read"],
-    "websiteURL": "https://github.com/asIrPt/music-hear",
+    "websiteURL": "https://github.com/asIrPt/ai-hear",
     "logo": "./assets/icon.svg",
     "composerIcon": "./assets/icon.svg",
     "brandColor": "#8B7CFF",

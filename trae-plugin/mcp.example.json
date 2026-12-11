@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "music-hear": {
+    "ai-hear": {
       "command": "node",
       "args": ["<ABSOLUTE_PATH_TO_REPO>/trae-plugin/server/main.mjs"],
       "env": {

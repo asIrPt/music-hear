@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "music-hear": {
+    "ai-hear": {
       "command": "node",
       "args": ["./server/main.mjs"],
       "env": {

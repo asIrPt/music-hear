@@ -2,7 +2,7 @@
 // 这里继续使用 Voice.url 获取语音直链，并抑制弃用错误。
 @file:Suppress("DEPRECATION_ERROR", "DEPRECATION")
 
-package com.example.musichear
+package com.example.aihear
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,11 +30,11 @@ import java.util.Base64
  *   听歌              （附带语音）
  *   听歌 <音频/视频直链>
  */
-object MusicHearPlugin : KotlinPlugin(
+object AiHearPlugin : KotlinPlugin(
     JvmPluginDescription(
-        id = "com.example.musichear",
-        name = "music-hear",
-        version = "0.3.9",
+        id = "com.example.aihear",
+        name = "ai-hear",
+        version = "0.4.0",
     ) {
         author("you")
         info("分析音频的调性、旋律、和声、节奏与情感")

@@ -1,7 +1,7 @@
 /**
  * Yunzai-Bot / Miao-Yunzai 插件：分析语音/音频/视频。
  *
- * 安装：把本文件放到 Yunzai 的 plugins 目录下（例如 plugins/music-hear/music-hear.js）。
+ * 安装：把本文件放到 Yunzai 的 plugins 目录下（例如 plugins/ai-hear/ai-hear.js）。
  * 前置：启动 integrations/server 的 HTTP 服务。
  *
  * 指令：
@@ -56,7 +56,7 @@ async function analyze(buffer, filename) {
   return data.text;
 }
 
-export class MusicHear extends plugin {
+export class AiHear extends plugin {
   constructor() {
     super({
       name: '听歌分析',
@@ -80,7 +80,7 @@ export class MusicHear extends plugin {
       const textResult = await analyze(buffer, filenameFromUrl(url));
       return this.reply(textResult);
     } catch (err) {
-      logger.error(`[music-hear] ${err && err.message ? err.message : err}`);
+      logger.error(`[ai-hear] ${err && err.message ? err.message : err}`);
       return this.reply(`分析失败：${(err && err.message) || err}`);
     }
   }

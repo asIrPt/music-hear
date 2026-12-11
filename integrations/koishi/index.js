@@ -83,13 +83,13 @@ async function callAnalyzer(ctx, endpoint, buffer, filename) {
 }
 
 module.exports = {
-  name: 'music-hear',
+  name: 'ai-hear',
   apply(ctx, config = {}) {
     const endpoint = endpointOf(config);
-    const logger = ctx.logger ? ctx.logger('music-hear') : console;
+    const logger = ctx.logger ? ctx.logger('ai-hear') : console;
 
     ctx
-      .command('musichear [...target]', '分析音频/视频的调性、旋律、和声与情感')
+      .command('aihear [...target]', '分析音频/视频的调性、旋律、和声与情感')
       .alias('听歌')
       .action(async ({ session }, ...target) => {
         const text = target.join(' ').trim();

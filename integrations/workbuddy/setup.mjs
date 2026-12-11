@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 为 WorkBuddy 写入 MCP 配置，让 WorkBuddy 直接调用 music-hear 分析音频。
+ * 为 WorkBuddy 写入 MCP 配置，让 WorkBuddy 直接调用 ai-hear 分析音频。
  *
  * WorkBuddy 的 MCP 配置文件：
  *   用户级  ~/.workbuddy/mcp.json        （默认，所有项目复用）
@@ -23,7 +23,7 @@ const REPO_ROOT = path.resolve(HERE, '..', '..');
 const MCP_DIR = path.join(REPO_ROOT, 'integrations', 'deepseek-harness');
 const SERVER_DIR = path.join(REPO_ROOT, 'integrations', 'server');
 const SERVER_PATH = path.join(MCP_DIR, 'server.mjs').replace(/\\/g, '/');
-const VERSION = '0.3.9';
+const VERSION = '0.4.0';
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -46,7 +46,7 @@ function printJson(value) {
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help) {
-  console.log(`music-hear WorkBuddy MCP 安装器
+  console.log(`ai-hear WorkBuddy MCP 安装器
 
 用法：
   node integrations/workbuddy/setup.mjs [--project] [--out <mcp.json>] [--print]
@@ -72,7 +72,7 @@ const serverConfig = {
 };
 const fullConfig = {
   mcpServers: {
-    'music-hear': serverConfig,
+    'ai-hear': serverConfig,
   },
 };
 
@@ -144,7 +144,7 @@ const merged = {
   ...existing,
   mcpServers: {
     ...(existing.mcpServers || {}),
-    'music-hear': serverConfig,
+    'ai-hear': serverConfig,
   },
 };
 

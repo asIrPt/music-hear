@@ -4,7 +4,7 @@
  */
 import { analyzeMusic, healthInfo } from './analyzer.mjs';
 
-const VERSION = '0.3.9';
+const VERSION = '0.4.0';
 
 const TOOLS = [
   {
@@ -118,7 +118,7 @@ async function handle(message) {
         result: {
           protocolVersion: (params && params.protocolVersion) || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'music-hear', version: VERSION },
+          serverInfo: { name: 'ai-hear', version: VERSION },
           instructions:
             '当用户要求分析音乐、音频、歌曲的调性、旋律、和声、音色、情感或歌词对齐时，调用 analyze_music。',
         },
@@ -193,4 +193,4 @@ process.stdin.on('data', (chunk) => {
 });
 process.stdin.on('end', () => process.exit(0));
 
-console.error(`music-hear MCP server ready (v${VERSION})`);
+console.error(`ai-hear MCP server ready (v${VERSION})`);

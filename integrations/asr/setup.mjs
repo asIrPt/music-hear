@@ -20,11 +20,11 @@ const VENV = path.join(HERE, '.venv');
 const IS_WIN = process.platform === 'win32';
 const PYTHON = IS_WIN ? path.join(VENV, 'Scripts', 'python.exe') : path.join(VENV, 'bin', 'python');
 const MODEL_NAME = 'vosk-model-small-cn-0.22';
-const MODEL_ROOT = path.join(os.homedir(), '.cache', 'music-hear', 'asr');
+const MODEL_ROOT = path.join(os.homedir(), '.cache', 'ai-hear', 'asr');
 const MODEL_DIR = path.join(MODEL_ROOT, MODEL_NAME);
 const MODEL_URL = process.env.ASR_MODEL_URL || `https://alphacephei.com/vosk/models/${MODEL_NAME}.zip`;
 const TORCH_INDEX = 'https://download.pytorch.org/whl/cu128';
-const ASR_LOG_DIR = path.join(REPO_ROOT, '.music-hear');
+const ASR_LOG_DIR = path.join(REPO_ROOT, '.ai-hear');
 const ASR_PID_FILE = path.join(ASR_LOG_DIR, 'asr.pid');
 
 function parseArgs(argv) {

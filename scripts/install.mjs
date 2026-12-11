@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * music-hear 自动安装器
+ * ai-hear 自动安装器
  *
  * 用法：
  *   node scripts/install.mjs --bot <id> --bot-dir <path> [options]
@@ -46,7 +46,7 @@ function fail(message) {
 }
 
 function printHelp() {
-  console.log(`music-hear 安装器 v${manifest.version}
+  console.log(`ai-hear 安装器 v${manifest.version}
 
 用法：
   node scripts/install.mjs --bot <id> --bot-dir <path> [options]
@@ -98,8 +98,8 @@ if (!fs.existsSync(sourcePath)) fail(`源文件不存在：${sourcePath}`);
 
 const overwrite = Boolean(args.force);
 const envPath = bot.kind === 'plugin'
-  ? path.join(botDir, '.env.music-hear')
-  : path.join(targetPath, '.env.music-hear');
+  ? path.join(botDir, '.env.ai-hear')
+  : path.join(targetPath, '.env.ai-hear');
 
 const nextSteps = [];
 if (bot.env && bot.env.length) {
@@ -280,7 +280,7 @@ function ensureServerDeps(serverDir) {
 }
 
 function startServer(serverDir, url) {
-  const logDir = path.join(repoRoot, '.music-hear');
+  const logDir = path.join(repoRoot, '.ai-hear');
   fs.mkdirSync(logDir, { recursive: true });
   const logPath = path.join(logDir, 'server.log');
   const logFd = fs.openSync(logPath, 'a');
@@ -330,7 +330,7 @@ async function ensureServer(warnings) {
       result.version = health.version || null;
       result.ffmpeg = health.ffmpeg ?? null;
     } else {
-      warnings.push(`分析服务未就绪，查看日志：${path.join(repoRoot, '.music-hear', 'server.log')}`);
+      warnings.push(`分析服务未就绪，查看日志：${path.join(repoRoot, '.ai-hear', 'server.log')}`);
     }
   } catch (err) {
     warnings.push(`分析服务启动失败：${err.message}`);

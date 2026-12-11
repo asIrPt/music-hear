@@ -18,7 +18,7 @@ from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 from nonebot.plugin import PluginMetadata
 
-__version__ = "0.3.9"
+__version__ = "0.4.0"
 
 __plugin_meta__ = PluginMetadata(
     name="音乐分析",
@@ -30,7 +30,7 @@ __plugin_meta__ = PluginMetadata(
 
 ENDPOINT = os.getenv("MUSIC_ANALYZER_URL", "http://127.0.0.1:8787/analyze")
 
-analyze_cmd = on_command("听歌", aliases={"musichear"}, priority=5, block=True)
+analyze_cmd = on_command("听歌", aliases={"aihear"}, priority=5, block=True)
 
 
 def _guess_filename(url: str) -> str:
@@ -89,7 +89,7 @@ async def handle_analyze(matcher: Matcher, event: MessageEvent, args: Message = 
             response.raise_for_status()
             data = response.json()
     except Exception as exc:
-        logger.exception("music hear request failed")
+        logger.exception("ai-hear request failed")
         await matcher.finish(f"分析失败：{exc}")
 
     if not data.get("ok"):

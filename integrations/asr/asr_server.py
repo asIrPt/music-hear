@@ -36,7 +36,7 @@ if BACKEND in ("faster-whisper", "faster_whisper", "whisperx"):
 
 def default_vosk_model_path() -> str:
     # 使用 ASCII 路径，避免 Vosk 在中文路径下无法加载模型
-    return os.path.expanduser("~/.cache/music-hear/asr/vosk-model-small-cn-0.22")
+    return os.path.expanduser("~/.cache/ai-hear/asr/vosk-model-small-cn-0.22")
 
 
 VOSK_MODEL_PATH = os.environ.get("VOSK_MODEL_PATH") or default_vosk_model_path()
@@ -294,7 +294,7 @@ def resolve_whisper_model():
     if os.path.isabs(name) or "/" in name or "\\" in name:
         return name
     local = os.path.join(
-        os.path.expanduser("~"), ".cache", "music-hear", "asr", f"faster-whisper-{name}"
+        os.path.expanduser("~"), ".cache", "ai-hear", "asr", f"faster-whisper-{name}"
     )
     if os.path.isfile(os.path.join(local, "model.bin")):
         return local
@@ -988,7 +988,7 @@ class Handler(BaseHTTPRequestHandler):
 
             filename = str(payload.get("filename") or "audio.bin")
             ext = os.path.splitext(filename)[1][:10] or ".bin"
-            work_dir = tempfile.mkdtemp(prefix="music-hear-asr-")
+            work_dir = tempfile.mkdtemp(prefix="ai-hear-asr-")
             input_path = os.path.join(work_dir, f"{uuid.uuid4().hex}{ext}")
             with open(input_path, "wb") as handle:
                 handle.write(audio)

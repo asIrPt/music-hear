@@ -1,12 +1,12 @@
 # AGENTS.md
 
-面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `music-hear` 的安装。
+面向 AI 编码代理的安装说明。目标：在你拥有 shell 与目标 bot 目录写权限的前提下，尽量自动完成 `ai-hear` 的安装。
 
-当前版本：**0.3.9**
+当前版本：**0.4.0**
 
 ## 0. 先决条件
 
-- 仓库公开：`https://github.com/asIrPt/music-hear`（Public），clone 不需要 token。
+- 仓库公开：`https://github.com/asIrPt/ai-hear`（Public），clone 不需要 token。
 - Node.js 18+（安装器与分析服务需要）。
 - 需要 MP3/OGG/FLAC/M4A/AMR 或 MP4/MOV/MKV/WEBM 等视频容器时，目标机器需要 ffmpeg；WAV 和 SILK 不需要。视频会自动抽取音轨，只分析声音。
 - Python 适配器需要 Python 3.10+；Mirai 需要 JDK 17 + Gradle 7.6.x；ZeroBot 需要 Go 1.21+。
@@ -70,7 +70,7 @@ node setup.mjs
 
 让用户在 dsh 的 **Settings → MCP 管理** 中添加服务器：
 
-- 名称：`music-hear`
+- 名称：`ai-hear`
 - transport：`stdio`
 - command：`node`
 - args：`<仓库绝对路径>/integrations/deepseek-harness/server.mjs`
@@ -78,9 +78,9 @@ node setup.mjs
 
 工具名：
 
-- `mcp__music-hear__analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr`、`asr_url`、`title`、`artist`、`detail`、`vocal` 默认 false、`vocal_source`）
-- `mcp__music-hear__music_analyzer_health`
-- `mcp__music-hear__music_analyzer_start`（参数：可选 `port`）
+- `mcp__ai-hear__analyze_music`（参数：`file_path`，可选 `lrc_path`、`asr`、`asr_url`、`title`、`artist`、`detail`、`vocal` 默认 false、`vocal_source`）
+- `mcp__ai-hear__music_analyzer_health`
+- `mcp__ai-hear__music_analyzer_start`（参数：可选 `port`）
 
 `analyze_music` 的 `asr` 默认 true；没有 LRC 时先查在线歌词库，再调用 ASR 生成歌词并对齐。`detail` 默认 `compact`（省 token），传 `full` 返回完整字段。
 
@@ -106,7 +106,7 @@ node trae-plugin/setup.mjs
 ```json
 {
   "mcpServers": {
-    "music-hear": {
+    "ai-hear": {
       "command": "node",
       "args": ["<仓库绝对路径>/trae-plugin/server/main.mjs"]
     }
@@ -132,11 +132,24 @@ node integrations/workbuddy/setup.mjs --print    # 只打印
 
 它复用 `integrations/deepseek-harness/server.mjs`（HTTP 分析服务客户端），因此能拿到 Demucs 分轨 + AST 的乐器时间线；写入时会保留其他 MCP server 并备份原文件。安装器会一并安装 MCP 与 `integrations/server` 的依赖；分析服务（8787）没启动时，`analyze_music` 会在本机自动拉起，乐器识别和人声分析仍需要 ASR 服务（8790）。
 
+### Codex / Claude Code / Grok Build
+
+三个命令行智能体都支持 stdio MCP，用同一个安装器写配置：
+
+```bash
+node integrations/cli-agents/setup.mjs --target codex    # ~/.codex/config.toml
+node integrations/cli-agents/setup.mjs --target claude   # <仓库>/.mcp.json
+node integrations/cli-agents/setup.mjs --target grok     # <仓库>/.cursor/mcp.json
+node integrations/cli-agents/setup.mjs --target all
+```
+
+`--print` 只打印、`--out <path>` 指定文件；已有其他 server 会保留并备份。`.mcp.json` 与 `.cursor/` 已加入 `.gitignore`。工具名同样是 `analyze_music` / `music_analyzer_health` / `music_analyzer_start`。
+
 ## 2. 获取代码
 
 ```bash
-git clone https://github.com/asIrPt/music-hear.git
-cd music-hear
+git clone https://github.com/asIrPt/ai-hear.git
+cd ai-hear
 ```
 
 仓库已公开，clone 不需要凭据。不要执行 `git config --global` 写入 token，也不要让 token 出现在命令输出中。
@@ -161,7 +174,7 @@ node server.mjs
 服务默认监听 `127.0.0.1:8787`。健康检查应返回：
 
 ```json
-{"ok":true,"version":"0.3.9","ffmpeg":true}
+{"ok":true,"version":"0.4.0","ffmpeg":true}
 ```
 
 如果 `ffmpeg:false`，只能分析 WAV / SILK；需要其他格式时先安装 ffmpeg。
@@ -198,7 +211,7 @@ node scripts/install.mjs --bot <id> --bot-dir <目标目录>
 1. 按 manifest 复制适配器到目标目录。
 2. 按需安装依赖（npm / pip / go / gradle）。
 3. 检查分析服务；本机服务未启动时会尝试安装依赖并后台启动。
-4. 写入 `<目标>/.env.music-hear`，内容为 `MUSIC_ANALYZER_URL=...`（已存在则不覆盖）。
+4. 写入 `<目标>/.env.ai-hear`，内容为 `MUSIC_ANALYZER_URL=...`（已存在则不覆盖）。
 5. 输出 JSON 结果，便于 AI 解析。
 
 示例：
@@ -247,9 +260,9 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 ```json
 {
   "ok": true,
-  "version": "0.3.9",
+  "version": "0.4.0",
   "bot": "nonebot2",
-  "target": "/opt/mybot/plugins/music_hear.py",
+  "target": "/opt/mybot/plugins/ai_hear.py",
   "endpoint": "http://127.0.0.1:8787/analyze",
   "dependencies": "installed",
   "server": { "healthy": true, "started": false, "ffmpeg": true },
@@ -271,4 +284,4 @@ node scripts/install.mjs --bot discordjs --bot-dir /opt/bots
 
 ## 9. 版本
 
-本文件对应 `0.3.9`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
+本文件对应 `0.4.0`。升级后先看根目录 `VERSION` 与 `manifest.json` 的 `version` 字段。
