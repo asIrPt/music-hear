@@ -49,7 +49,7 @@ const LYRICS_LOOKUP_SEARCH_TIMEOUT_MS =
   Number(process.env.LYRICS_LOOKUP_SEARCH_TIMEOUT_MS) || 4000;
 const LYRICS_LOOKUP_USER_AGENT =
   process.env.LYRICS_LOOKUP_USER_AGENT ||
-  'ai-hear/0.4.0 (+https://github.com/asIrPt/ai-hear)';
+  'ai-hear/0.4.1 (+https://github.com/asIrPt/ai-hear)';
 const COMPACT_WINDOW_SEC = Math.min(
   60,
   Math.max(2, Number(process.env.COMPACT_WINDOW_SEC) || 10),
@@ -496,6 +496,11 @@ function buildVocalTimeline(timeline, duration) {
       type = '女声';
     } else if (item.lowShare >= 0.4 && item.highShare <= 0.15) {
       type = '男声';
+    } else if (item.medianHz <= 200) {
+      // 音高簇不够稳定（清唱、气口多）时按中位音高兜底，落在男声区就直接判男声
+      type = '男声';
+    } else if (item.medianHz >= 240) {
+      type = '女声';
     } else {
       type = '中性/未定';
     }
@@ -523,6 +528,22 @@ function buildVocalTimeline(timeline, duration) {
 }
 
 /**
+ * 取时间线里占主导的人声类型，占比不足 60% 时返回 null（对唱、合唱这类交替的不做统一判定）。
+ */
+function dominantVocalType(timeline) {
+  if (!Array.isArray(timeline) || !timeline.length) return null;
+  const totals = new Map();
+  for (const item of timeline) {
+    if (!item || item.type === '无人声') continue;
+    totals.set(item.type, (totals.get(item.type) || 0) + (item.end - item.start));
+  }
+  const total = [...totals.values()].reduce((a, b) => a + b, 0);
+  if (!total) return null;
+  const [type, duration] = [...totals.entries()].sort((a, b) => b[1] - a[1])[0];
+  return duration / total >= 0.6 ? type : null;
+}
+
+/**
  * 从人声轨的通用分析结果里提取演唱指标。
  */
 function buildVocalProfile(analysis) {
@@ -542,7 +563,10 @@ function buildVocalProfile(analysis) {
   }
 
   const medianMidi = 69 + 12 * Math.log2(Math.max(medianHz, 1) / 440);
-  const gender = medianHz < 165 ? '男声' : medianHz > 215 ? '女声' : '中性/未定';
+  const timeline = buildVocalTimeline(pitch.timeline || [], analysis.duration);
+  // 时间线里某一类占主导时以它为准，否则退回中位音高判定
+  const gender =
+    dominantVocalType(timeline) || (medianHz < 165 ? '男声' : medianHz > 215 ? '女声' : '中性/未定');
   const harmonicRatio = analysis.timbre ? analysis.timbre.harmonicRatio || 0 : 0;
   const breathiness = Math.max(0, Math.min(1, 1 - harmonicRatio));
   const breathLabel = breathiness >= 0.6 ? '明显' : breathiness >= 0.35 ? '轻微' : '偏少';
@@ -571,7 +595,7 @@ function buildVocalProfile(analysis) {
     vibrato: estimateVibrato(pitch.timeline || []),
     breathiness: round(breathiness, 2),
     breathLabel,
-    timeline: buildVocalTimeline(pitch.timeline || [], analysis.duration),
+    timeline,
     dynamicRangeDb: round(analysis.loudness ? analysis.loudness.dynamicRangeDb : null, 1),
     emotion: analysis.emotion ? analysis.emotion.primary : null,
   };
